@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
     QPushButton, QDoubleSpinBox, QSpinBox, QCheckBox, QGroupBox,
     QHeaderView, QMessageBox, QTextEdit, QSplitter, QFileDialog, QDialog,
     QLineEdit, QSizePolicy, QFrame, QStackedWidget, QScrollArea, QGridLayout, QTabBar,
-    QAbstractItemView, QScroller, QScrollerProperties
+    QAbstractItemView, QScroller, QScrollerProperties, QToolButton
 )
 from PySide6.QtCore import Qt, QThread, Signal, QTimer, QObject, QSize, QEvent
 from PySide6.QtGui import QColor, QFont, QIntValidator, QPainter, QFontMetrics
@@ -86,6 +86,223 @@ class MobilePageScrollArea(QScrollArea):
     def showEvent(self, event):
         super().showEvent(event)
         QTimer.singleShot(0, self.reflow)
+
+
+class MobileRowDetailDialog(QDialog):
+    """手机端「二级页面」：一行的全部字段逐条列出，点字段即触发原表格的穿透信号。
+
+    不复制任何业务逻辑——只把某一行的数据以可读方式呈现，并把点击转发给
+    源 QTableWidget 的 cellClicked / cellDoubleClicked，由原有槽函数打开真正的穿透弹窗。
+    """
+
+    def __init__(self, source_table, row, parent=None):
+        super().__init__(parent)
+        self._src = source_table
+        self._row = row
+        self.setWindowTitle("详情 · 穿透")
+        self.setStyleSheet(
+            "QDialog{background:#0F1724;}"
+            "QLabel{color:#E2E8F0;font-family:'Microsoft YaHei',sans-serif;}"
+        )
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(6)
+
+        head = QLabel(f"第 {row + 1} 条记录")
+        head.setStyleSheet("color:#38BDF8;font-size:15px;font-weight:900;padding:2px 0 6px 0;")
+        lay.addWidget(head)
+
+        holder = QScrollArea()
+        holder.setWidgetResizable(True)
+        holder.setFrameShape(QFrame.Shape.NoFrame)
+        holder.viewport().setStyleSheet("background:transparent;")
+        inner = QWidget()
+        il = QVBoxLayout(inner)
+        il.setContentsMargins(0, 0, 0, 0)
+        il.setSpacing(4)
+
+        ncol = source_table.columnCount()
+        for c in range(ncol):
+            hi = source_table.horizontalHeaderItem(c)
+            htxt = hi.text() if hi is not None else f"列{c + 1}"
+            it = source_table.item(row, c)
+            vtxt = it.text() if it is not None else ""
+            w = source_table.cellWidget(row, c)
+            if w is not None and hasattr(w, "text"):
+                vtxt = (vtxt + " " + w.text()).strip()
+            field = QPushButton()
+            field.setObjectName("detail_field")
+            color = it.foreground().color().name() if (it is not None and it.foreground().color().isValid()) else "#E2E8F0"
+            field.setText(f"{htxt}：{vtxt or '—'}")
+            field.setStyleSheet(
+                f"QPushButton{{background:#141E2E;border:1px solid #26344A;border-radius:8px;"
+                f"color:{color};font-size:12px;text-align:left;padding:8px 10px;}}"
+            )
+            field.clicked.connect(lambda checked=False, col=c: self._fire(col))
+            il.addWidget(field)
+        il.addStretch()
+        holder.setWidget(inner)
+        lay.addWidget(holder, 1)
+
+        close = QPushButton("关闭")
+        close.setObjectName("drawer_close")
+        close.clicked.connect(self.reject)
+        lay.addWidget(close)
+
+        place_dialog(self, "medium")
+
+    def _fire(self, col):
+        """转发到原表格，由既有槽函数执行穿透；先关闭本二级页避免叠层。"""
+        src, row = self._src, self._row
+        try:
+            self.accept()
+        except Exception:
+            pass
+
+        def emit():
+            try:
+                src.setCurrentCell(row, col)
+            except Exception:
+                pass
+            for sig in ("cellClicked", "cellDoubleClicked"):
+                try:
+                    getattr(src, sig).emit(row, col)
+                except Exception:
+                    pass
+        QTimer.singleShot(0, emit)
+
+
+class MobileCardTable(QWidget):
+    """把桌面宽表在手机上渲染成「每张卡片一行」的纵向列表。
+
+    - 真实 QTableWidget 保留在后台，所有计算/刷新/信号逻辑完全不变；
+      本控件只是展示镜像，绝不写回数据。
+    - 每行卡片把全部列以「表头：值」呈现并自动折行，杜绝 "..." 截断。
+    - 点卡片 → MobileRowDetailDialog 二级页面 → 点字段触发原表格穿透信号。
+    - 超大表分页加载（每页 40 行），保证 352 行也不卡。
+    """
+
+    PAGE = 40
+
+    def __init__(self, source_table, parent=None):
+        super().__init__(parent)
+        self._src = source_table
+        self._limit = self.PAGE
+        self.setObjectName("MobileCardTable")
+        self._root = QVBoxLayout(self)
+        self._root.setContentsMargins(0, 0, 0, 0)
+        self._root.setSpacing(8)
+        self.sync()
+
+    def sync(self):
+        """从源表格重读数据重建卡片（数据刷新后由页面 reflow 调用）。"""
+        while self._root.count():
+            it = self._root.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.setParent(None)
+                w.deleteLater()
+        try:
+            rows = self._src.rowCount()
+            ncol = self._src.columnCount()
+        except RuntimeError:
+            return
+        if rows <= 0:
+            empty = QLabel("（暂无数据，可点右上角同步或导入）")
+            empty.setStyleSheet("color:#64748B;font-size:11px;padding:14px;")
+            self._root.addWidget(empty)
+            return
+
+        headers = []
+        for c in range(ncol):
+            hi = self._src.horizontalHeaderItem(c)
+            headers.append(hi.text() if hi is not None else f"列{c + 1}")
+
+        shown = min(self._limit, rows)
+        for r in range(shown):
+            self._root.addWidget(self._make_card(r, headers))
+        if shown < rows:
+            more = QPushButton(f"加载更多（已显示 {shown}/{rows} 行）")
+            more.setObjectName("card_more")
+            more.clicked.connect(lambda: self._more())
+            self._root.addWidget(more)
+
+    def _more(self):
+        self._limit += self.PAGE
+        self.sync()
+
+    def _make_card(self, row, headers):
+        card = QFrame()
+        card.setObjectName("MCard")
+        cv = QVBoxLayout(card)
+        cv.setContentsMargins(10, 8, 10, 8)
+        cv.setSpacing(5)
+
+        # 标题：取前几个非空字段，短值拼一行，长内容交给二级页
+        bits = []
+        for c in range(min(4, len(headers))):
+            it = self._src.item(row, c)
+            txt = it.text().strip() if it is not None else ""
+            if txt:
+                bits.append(txt[:16])
+        title = QLabel(" · ".join(bits) if bits else f"第 {row + 1} 条")
+        title.setObjectName("MCardTitle")
+        cv.addWidget(title)
+
+        # 关键字段摘要：最多两行，两列排布，超长省略但可点开二级页看全文
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(3)
+        filled = 0
+        for c in range(len(headers)):
+            it = self._src.item(row, c)
+            txt = it.text().strip() if it is not None else ""
+            if not txt:
+                continue
+            if c < 2:  # 已在标题展示
+                continue
+            if filled >= 8:
+                break
+            col = (filled // 2) % 2
+            rowpos = filled // 2
+            color = it.foreground().color().name() if (it is not None and it.foreground().color().isValid()) else "#CBD5E1"
+            lab = QLabel(f"{headers[c]}：{txt[:12]}")
+            lab.setStyleSheet(f"color:{color};font-size:11px;")
+            lab.setWordWrap(False)
+            grid.addWidget(lab, rowpos, col)
+            filled += 1
+        if grid.count():
+            cv.addLayout(grid)
+
+        openbtn = QPushButton("详情 / 穿透 ›")
+        openbtn.setObjectName("card_open")
+        openbtn.clicked.connect(lambda: self._open_detail(row))
+        cv.addWidget(openbtn)
+        card.setCursor(Qt.CursorShape.PointingHandCursor)
+        card.mousePressEvent = lambda ev: self._open_detail(row)
+        return card
+
+    def _open_detail(self, row):
+        try:
+            dlg = MobileRowDetailDialog(self._src, row, self.window())
+            dlg.exec()
+        except Exception:
+            pass
+
+
+def _find_table_layout(table):
+    """找到表格所在的父布局与索引，便于在原位插入卡片镜像。"""
+    parent = table.parentWidget()
+    if parent is None:
+        return None, -1
+    lay = parent.layout()
+    if lay is None:
+        return None, -1
+    for i in range(lay.count()):
+        it = lay.itemAt(i)
+        if it is not None and it.widget() is table:
+            return lay, i
+    return None, -1
 
 
 class MobilePageDrawer(QDialog):
@@ -204,10 +421,46 @@ UI_DIALOG_TIERS = {
 }
 
 def place_dialog(dialog, tier="medium"):
-    """二级弹窗统一尺寸档位 + 屏幕居中，且不超出可用屏幕区域。"""
+    """二级弹窗统一尺寸档位 + 屏幕居中，且不超出可用屏幕区域。
+
+    手机竖屏：几乎铺满整屏（留 8px 边距），并把弹窗内所有表格改为像素级
+    横滑 + 固定列宽，保证二级穿透页在 412px 屏上也能看清、能点、能滑。
+    """
     try:
-        w, h = UI_DIALOG_TIERS.get(tier, UI_DIALOG_TIERS["medium"])
         scr = QApplication.primaryScreen().availableGeometry()
+        if IS_MOBILE:
+            w = max(240, scr.width() - 16)
+            h = max(320, scr.height() - 40)
+            dialog.setMaximumSize(scr.width(), scr.height())
+            dialog.resize(w, h)
+            dialog.move(scr.x() + (scr.width() - w) // 2,
+                        scr.y() + 20)
+            # 弹窗内的表格：可读列宽 + 像素横滑（二级页允许左右滑查看全部字段）
+            try:
+                _fm = QFontMetrics(QFont("Microsoft YaHei", 10))
+                for _tbl in dialog.findChildren(QTableWidget):
+                    _hdr = _tbl.horizontalHeader()
+                    _hdr.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+                    _hdr.setMinimumSectionSize(60)
+                    for _c in range(_tbl.columnCount()):
+                        _ht = str(_hdr.model().headerData(_c, Qt.Orientation.Horizontal) or "")
+                        _cw = _fm.horizontalAdvance(_ht) + 20
+                        if _tbl.rowCount() > 0:
+                            _it = _tbl.item(0, _c)
+                            if _it is not None:
+                                _cw = max(_cw, min(180, _fm.horizontalAdvance(_it.text()) + 18))
+                        _hdr.resizeSection(_c, max(66, _cw))
+                    _tbl.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+                    _tbl.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+                    _tbl.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+                    try:
+                        QScroller.grabGesture(_tbl, QScroller.ScrollerGestureType.TouchGesture)
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+            return
+        w, h = UI_DIALOG_TIERS.get(tier, UI_DIALOG_TIERS["medium"])
         w = min(w, max(640, int(scr.width() * 0.94)))
         h = min(h, max(480, int(scr.height() * 0.92)))
         dialog.setMaximumSize(scr.width(), scr.height())
@@ -15079,6 +15332,11 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         ("实战", "🛡️", "实战中心", "#10B981"),
     ]
 
+    # 底部模块导航短标签（固定 5 模块，不使用 emoji 避免真机缺字形）
+    CAT_SHORT = {
+        "数据": "数据", "分析": "分析", "策略": "策略", "回测": "回测", "实战": "实战",
+    }
+
     # 手机底部导航短标签：全部用纯中文，避免 Android 字体缺字形显示成方框
     MOBILE_TAB_LABELS = {
         "__home__": "首页",
@@ -15477,13 +15735,15 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         except Exception:
             pass
         if IS_MOBILE:
-            QTimer.singleShot(0, self._reflow_current_mobile_page)
+            QTimer.singleShot(0, self._mobile_rebuild_all_cards)
 
     def on_full_data_received(self, df):
         """新版数据到达钩子：统一同步两版数据并刷新全部页面。"""
         if df is None or df.empty:
             self._set_unified_df(pd.DataFrame())
             self.refresh_all_pages()
+            if IS_MOBILE:
+                QTimer.singleShot(0, self._mobile_rebuild_all_cards)
             return
         self._set_unified_df(df)
         try:
@@ -15499,6 +15759,23 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
                 self.execute_advanced_backtest()
             except Exception:
                 pass
+        if IS_MOBILE:
+            # 数据刷新后各 render_* 会重建表格布局，需在下一拍重新给所有页装卡片镜像
+            QTimer.singleShot(0, self._mobile_rebuild_all_cards)
+            QTimer.singleShot(400, self._mobile_rebuild_all_cards)
+
+    def _mobile_rebuild_all_cards(self):
+        """数据刷新后为所有页面重建/同步手机卡片镜像。"""
+        if not IS_MOBILE:
+            return
+        try:
+            self._apply_mobile_table_policy()
+            for idx in range(self.stack.count()):
+                pg = self.stack.widget(idx)
+                if isinstance(pg, MobilePageScrollArea):
+                    pg.reflow()
+        except Exception:
+            pass
 
     def auto_scan_local_first(self):
         """统一启动扫描：本地HTML -> 数据库 -> 统一刷新。"""
@@ -15838,58 +16115,101 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         self._apply_mobile_table_policy()
         outer.addWidget(self.stack, 1)
 
-        # ---------- 底部导航：大号纯文字标签，横向可滑动，点击直接切页 ----------
+        # ---------- 底部导航：固定的 5 大模块 + 首页，等宽铺满，绝不拖动 ----------
         try:
             self.statusBar().hide()  # 状态已移到顶栏
         except Exception:
             pass
 
-        nav = QScrollArea()
+        nav = QFrame()
         nav.setObjectName("MobileBottomNav")
-        nav.setFrameShape(QFrame.Shape.NoFrame)
-        nav.setWidgetResizable(True)
-        nav.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        nav.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        nav.setFixedHeight(78)
-        nav.viewport().setStyleSheet("background:#0B1119;border:none;")
-        nav_host = QWidget()
-        nav_host.setObjectName("MobileNavHost")
-        nl = QHBoxLayout(nav_host)
-        nl.setContentsMargins(6, 4, 6, 4)
-        nl.setSpacing(5)
+        nl = QHBoxLayout(nav)
+        nl.setContentsMargins(4, 4, 4, 4)
+        nl.setSpacing(2)
 
         self.nav_buttons = {}
         self._mobile_nav_buttons = self.nav_buttons
-        tab_defs = [("__home__", "首页")]
-        for attr, _icon, title, _sub, _color, _cat in self.PAGE_REGISTRY:
-            tab_defs.append((attr, self.MOBILE_TAB_LABELS.get(attr, title[:4])))
-        for key, label in tab_defs:
-            b = QPushButton(label)
+        # 固定 6 格：首页 + 5 大逻辑模块（数据/分析/策略/回测/实战）
+        nav_defs = [("__home__", "首页", "⌂")]
+        for cat, icon, cat_name, _color in self.CATEGORY_META:
+            nav_defs.append((f"__cat_{cat}__", self.CAT_SHORT.get(cat, cat_name[:2]), icon))
+        for key, label, glyph in nav_defs:
+            b = QPushButton()
             b.setObjectName("mobile_tab")
-            b.setFixedSize(96, 68)
-            b.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-            self._style_mobile_tab(b, key == "__home__")
+            b.setText(f"{label}")
+            b.setToolTip(glyph + " " + label)
+            b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            b.setFixedHeight(58)
             b.clicked.connect(lambda checked=False, a=key: self._safe_mobile_tab(a))
             nl.addWidget(b)
             self.nav_buttons[key] = b
-        nl.addStretch()
-        nav.setWidget(nav_host)
-        try:
-            QScroller.grabGesture(nav, QScroller.ScrollerGestureType.TouchGesture)
-        except Exception:
-            pass
         outer.addWidget(nav)
+
+        # 预建 5 个模块主页（二级页面）：列出该模块下所有功能入口
+        self._module_pages = {}
+        for cat, icon, cat_name, color in self.CATEGORY_META:
+            mp = self._build_module_page(cat, icon, cat_name, color)
+            self._module_pages[cat] = mp
+            wrap = MobilePageScrollArea(mp)
+            idx = self.stack.addWidget(wrap)
+            self._page_index[f"__cat_{cat}__"] = idx
 
         self._ensure_legacy_top_controls()
         for btn in self.findChildren(QPushButton):
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.goto_home()
 
+    def _build_module_page(self, cat, icon, cat_name, color):
+        """模块二级页面：按逻辑模块分组，列出该模块全部功能，点击进入具体页。"""
+        page = QWidget()
+        page.setObjectName("ModulePage")
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(10)
+
+        head = QLabel(cat_name)
+        head.setObjectName("ModuleHead")
+        head.setStyleSheet(f"color:{color};font-size:18px;font-weight:900;padding:4px 2px 8px 2px;")
+        lay.addWidget(head)
+
+        entries = [p for p in self.PAGE_REGISTRY if p[5] == cat]
+        for attr, _ic, title, subtitle, pg_color, _c in entries:
+            card = QFrame()
+            card.setObjectName("UniCard")
+            cl = QHBoxLayout(card)
+            cl.setContentsMargins(12, 10, 12, 10)
+            cl.setSpacing(10)
+            dot = QLabel("●")
+            dot.setStyleSheet(f"color:{pg_color};font-size:16px;")
+            dot.setFixedWidth(18)
+            cl.addWidget(dot)
+            tb = QVBoxLayout()
+            tb.setSpacing(2)
+            t = QLabel(title)
+            t.setStyleSheet("color:#F8FAFC;font-size:14px;font-weight:800;")
+            s = QLabel(subtitle)
+            s.setStyleSheet("color:#94A3B8;font-size:10px;")
+            s.setWordWrap(True)
+            tb.addWidget(t)
+            tb.addWidget(s)
+            cl.addLayout(tb, 1)
+            arrow = QLabel("›")
+            arrow.setStyleSheet("color:#64748B;font-size:22px;")
+            cl.addWidget(arrow)
+            card.setCursor(Qt.CursorShape.PointingHandCursor)
+            card.mousePressEvent = lambda ev, a=attr: self._safe_mobile_tab(a)
+            lay.addWidget(card)
+        lay.addStretch()
+        return page
+
     def _safe_mobile_tab(self, attr):
         """底部标签点击加保护：任何页面异常都不允许把 App 直接带崩。"""
         try:
             if attr == "__home__":
                 self.goto_home()
+            elif attr.startswith("__cat_"):
+                # 模块导航：进入模块二级页
+                self.goto_page(attr)
             else:
                 self.goto_page(attr)
         except Exception as exc:
@@ -15899,78 +16219,77 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
                 pass
 
     def _style_mobile_tab(self, btn, active=False):
-        """底部导航大标签：直接给按钮内联样式，避免被全局 QSS 覆盖。"""
-        bg = "#1D63DC" if active else "#111C2B"
-        border = "#60A5FA" if active else "#223149"
-        fg = "#FFFFFF" if active else "#94A3B8"
-        weight = "900" if active else "700"
-        btn.setStyleSheet(
-            f"QPushButton{{background:{bg};border:1px solid {border};"
-            f"border-radius:12px;color:{fg};font-size:13px;font-weight:{weight};"
-            f"min-height:66px;padding:4px;}}"
-        )
+        """底部模块导航：等宽平铺、底部高亮指示条，无边框不拖动。"""
+        if active:
+            btn.setStyleSheet(
+                "QPushButton{background:#12213A;border:none;border-top:3px solid #38BDF8;"
+                "color:#38BDF8;font-size:12px;font-weight:900;padding:6px 2px;}"
+            )
+        else:
+            btn.setStyleSheet(
+                "QPushButton{background:transparent;border:none;border-top:3px solid transparent;"
+                "color:#7C8CA3;font-size:12px;font-weight:700;padding:6px 2px;}"
+            )
 
     def _apply_mobile_table_policy(self, scope=None):
-        """表格只做上下滚动：列宽按内容权重铺满屏宽，绝不出现横向滚动条。"""
+        """把桌面宽表替换为纵向卡片列表 + 二级穿透页。
+
+        之前把 12~15 列表格强行压进 412px，列宽只剩 30px，全部显示成 "..."；
+        并且 QScroller 手势吃掉了点击事件，导致所有「可穿透」都点不开。
+        现在：宽表 → 一行一卡（字段折行、全文可读），点卡片进入二级页，
+        二级页点字段 → 转发原表格信号 → 原有穿透槽函数照常执行。
+        """
         tables = scope.findChildren(QTableWidget) if scope is not None else self.findChildren(QTableWidget)
         for tbl in tables:
+            # 卡片镜像插在表格前一个布局位。用布局扫描判断是否已安装——
+            # PySide6 每次 findChildren 返回新的 Python 包装器，自定义属性不可靠。
+            lay, idx = _find_table_layout(tbl)
+            if lay is not None and idx > 0:
+                prev = lay.itemAt(idx - 1)
+                prev_w = prev.widget() if prev is not None else None
+                if isinstance(prev_w, MobileCardTable):
+                    try:
+                        prev_w.sync()
+                    except Exception:
+                        pass
+                    try:
+                        tbl.hide()
+                    except Exception:
+                        pass
+                    continue
+            if lay is None:
+                # 少数表格直接塞进 QScrollArea/QSplitter，没有父布局；降级为可读固定列宽
+                try:
+                    fm = QFontMetrics(QFont("Microsoft YaHei", 10))
+                    hdr = tbl.horizontalHeader()
+                    hdr.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+                    hdr.setMinimumSectionSize(64)
+                    for c in range(tbl.columnCount()):
+                        ht = str(hdr.model().headerData(c, Qt.Orientation.Horizontal) or "")
+                        hdr.resizeSection(c, max(68, min(170, fm.horizontalAdvance(ht) + 22)))
+                    tbl.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+                    tbl.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+                    tbl.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+                    tbl.setMinimumHeight(240)
+                except Exception:
+                    pass
+                continue
             try:
-                ncol = max(1, tbl.columnCount())
-                fm = QFontMetrics(QFont("Microsoft YaHei", 10))
-                hdr = tbl.horizontalHeader()
-                hdr.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
-                hdr.setMinimumSectionSize(28)
-
-                weights = []
-                for c in range(ncol):
-                    text = str(hdr.model().headerData(c, Qt.Orientation.Horizontal) or "")
-                    w = fm.horizontalAdvance(text) + 14
-                    if tbl.rowCount() > 0:
-                        it = tbl.item(0, c)
-                        if it is not None:
-                            w = max(w, min(150, fm.horizontalAdvance(it.text()) + 12))
-                    weights.append(min(160, max(38, w)))
-
-                # 预留竖向滚动条宽度，避免列宽总和比视口多出十几像素
-                avail = max(120, tbl.viewport().width() - 34)
-                total_w = float(sum(weights))
-                widths = [max(30, int(w * avail / total_w)) for w in weights]
-                diff = avail - sum(widths)
-                if diff:
-                    widths[-1] = max(30, widths[-1] + diff)
-                for c, w in enumerate(widths):
-                    hdr.resizeSection(c, w)
-                for _ in range(4):
-                    over = tbl.horizontalScrollBar().maximum()
-                    if over <= 0:
-                        break
-                    widths[-1] = max(20, widths[-1] - over - 2)
-                    hdr.resizeSection(ncol - 1, widths[-1])
-                    tbl.updateGeometry()
-
-                tbl.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-                tbl.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-                tbl.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
-                tbl.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
-                tbl.verticalHeader().setDefaultSectionSize(46)
-                tbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-                tbl.setMinimumWidth(0)
-                tbl.setMaximumWidth(16777215)
+                mirror = MobileCardTable(tbl)
+                lay.insertWidget(idx, mirror)
+                tbl.hide()  # 真实表格保留在后台供业务逻辑读写，界面上以卡片展示
             except Exception:
                 pass
-            try:
-                QScroller.grabGesture(tbl, QScroller.ScrollerGestureType.TouchGesture)
-            except Exception:
-                pass
-        # 页签过宽时改为可左右滑动，避免整行被挤扁
-        for tw in self.findChildren(QTabWidget):
+        # 页签过宽时改为可左右滑动 + 短标签，避免整行被挤扁重叠
+        for tw in (scope.findChildren(QTabWidget) if scope is not None else self.findChildren(QTabWidget)):
             try:
                 tw.setUsesScrollButtons(True)
                 tw.tabBar().setExpanding(False)
+                tw.tabBar().setFont(QFont("Microsoft YaHei", 10))
             except Exception:
                 pass
         # 桌面版横向分割器在手机上改为可折叠，防止左右两栏各占一半
-        for sp in self.findChildren(QSplitter):
+        for sp in (scope.findChildren(QSplitter) if scope is not None else self.findChildren(QSplitter)):
             try:
                 sp.setChildrenCollapsible(True)
                 sp.setOpaqueResize(False)
@@ -16456,14 +16775,22 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
     def _highlight_nav(self, attr):
         if IS_MOBILE and hasattr(self, "_mobile_nav_buttons"):
             entry = next((p for p in self.PAGE_REGISTRY if p[0] == attr), None)
-            if entry is not None and hasattr(self, "lbl_page_title"):
+            active_key = attr
+            if attr.startswith("__cat_"):
+                cat = attr[len("__cat_"):-2]
+                meta = next((m for m in self.CATEGORY_META if m[0] == cat), None)
+                if meta and hasattr(self, "lbl_page_title"):
+                    self.lbl_page_title.setText(meta[2])
+                    self.lbl_page_sub.setText("按逻辑模块分组的全部功能")
+            elif entry is not None and hasattr(self, "lbl_page_title"):
                 self.lbl_page_title.setText(entry[2])
                 self.lbl_page_sub.setText(entry[3])
+                active_key = f"__cat_{entry[5]}__"  # 高亮所属模块
             elif hasattr(self, "lbl_page_title"):
                 self.lbl_page_title.setText("总览")
                 self.lbl_page_sub.setText("全部功能与核心指标")
             for key, btn in self._mobile_nav_buttons.items():
-                self._style_mobile_tab(btn, key == attr)
+                self._style_mobile_tab(btn, key == active_key)
             return
         for key, btn in self.nav_buttons.items():
             if key == attr:
@@ -16531,23 +16858,40 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
             QFrame#MobilePageBar { background:#0B1119;border-bottom:1px solid #172232; }
             QLabel#MobilePageTitle { color:#F8FAFC;font-size:14px;font-weight:900; }
             QLabel#MobilePageSub { color:#64748B;font-size:9px; }
-            QScrollArea#MobileBottomNav {
+            QFrame#MobileBottomNav {
                 background:#0B1119;border-top:1px solid #1D2A3C;
             }
-            QWidget#MobileNavHost { background:#0B1119; }
             QPushButton#mobile_tab {
-                background:#111C2B;border:1px solid #223149;border-radius:10px;
-                color:#94A3B8;font-size:11px;font-weight:700;
-            }
-            QPushButton#mobile_tab[active="true"] {
-                background:#1D63DC;border:1px solid #60A5FA;color:#FFFFFF;font-weight:900;
+                background:transparent;border:none;border-top:2px solid transparent;
+                color:#7C8CA3;font-size:12px;font-weight:700;
             }
             QPushButton#drawer_close { background:#1A2434;border:1px solid #2B3A50;
                 border-radius:8px;color:#94A3B8;font-size:12px; }
             QTableWidget::item { padding:6px 5px;font-size:12px; }
             QHeaderView::section { padding:6px 4px;font-size:11px; }
-            QTabBar::tab { padding:7px 10px;font-size:11px; }
+            QTabBar::tab { padding:8px 12px;font-size:11px;min-width:72px; }
             QLabel#UniStatus { color:#10B981;font-size:9px;padding:1px 10px; }
+            /* —— 手机端卡片表格 / 二级页 —— */
+            QWidget#MobileCardTable { background:transparent; }
+            QFrame#MCard {
+                background:#121B2A;border:1px solid #243449;border-radius:10px;
+            }
+            QLabel#MCardTitle {
+                color:#F8FAFC;font-size:13px;font-weight:800;padding-bottom:2px;
+            }
+            QPushButton#card_open {
+                background:#16233A;border:1px solid #2D4263;border-radius:8px;
+                color:#7DD3FC;font-size:11px;font-weight:700;
+                min-height:28px;margin-top:2px;
+            }
+            QPushButton#card_more {
+                background:#132033;border:1px dashed #35507A;border-radius:8px;
+                color:#93C5FD;font-size:11px;padding:8px;
+            }
+            QWidget#ModulePage { background:#0C121C; }
+            QLabel#ModuleHead { padding:2px 2px 6px 2px; }
+            QFrame#UniCard { background:#111B2A;border:1px solid #22304A;border-radius:12px; }
+            QScrollBar:horizontal { height:0px; }
             """
         self.setStyleSheet(self.styleSheet() + extra)
 
