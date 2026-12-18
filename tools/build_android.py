@@ -244,7 +244,7 @@ def main():
     args = ap.parse_args()
 
     # 版本标记：日志首行即可确认跑的是不是最新脚本（minapi=28 + allow-mismatch）
-    log("=== BUILD SCRIPT v3 (2026-12-18) minapi=28 + allow-minsdk-ndkapi-mismatch ===")
+    log("=== BUILD SCRIPT v4 (2026-12-18) minapi=28 + APK collect paths fixed ===")
 
     import PySide6
     version = PySide6.__version__
@@ -285,15 +285,32 @@ def main():
          "--allow-minsdk-ndkapi-mismatch"],
         cwd=STAGING_FOLDER, env=get_build_env())
 
-    # 收集 APK
+    # 收集 APK：buildozer 会把 APK 复制到 staging 根目录，
+    # 但不同版本也可能放在 bin/ 或 p4a 的 outputs/apk/debug/，全部搜索兜底。
     DIST_FOLDER.mkdir(parents=True, exist_ok=True)
-    apks = list((STAGING_FOLDER / "bin").glob("*.apk"))
+    search_dirs = [
+        STAGING_FOLDER,
+        STAGING_FOLDER / "bin",
+        BUILD_FOLDER / "android" / "platform" / "build-arm64-v8a" / "dists"
+        / "lottoquant" / "build" / "outputs" / "apk" / "debug",
+    ]
+    seen_paths = set()
+    apks = []
+    for d in search_dirs:
+        if not d.is_dir():
+            continue
+        for apk in sorted(d.glob("*.apk")):
+            key = str(apk.resolve())
+            if key not in seen_paths:
+                seen_paths.add(key)
+                apks.append(apk)
+    log(f"APK search dirs: {[str(d) for d in search_dirs]}")
+    if not apks:
+        raise RuntimeError("buildozer 未产出 APK，请检查构建日志")
     for apk in apks:
         dest = DIST_FOLDER / apk.name
         shutil.copy2(apk, dest)
         log(f"APK -> {dest} ({dest.stat().st_size / 1024 / 1024:.1f} MB)")
-    if not apks:
-        raise RuntimeError("buildozer 未产出 APK，请检查构建日志")
 
 
 if __name__ == "__main__":
