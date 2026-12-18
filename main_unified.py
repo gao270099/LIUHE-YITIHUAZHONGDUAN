@@ -90,8 +90,33 @@ def place_dialog(dialog, tier="medium"):
         dialog.resize(1040, 680)
 
 
+_ANDROID_APP_DIR = ""  # Android 私有可写目录缓存，由 get_app_dir 惰性初始化
+
+
 def get_app_dir():
-    """兼容源码运行与 PyInstaller 打包后的 EXE 运行路径"""
+    """兼容源码运行、PyInstaller EXE、以及 Android(p4a) 只读环境。
+
+    Android 上 __file__ 指向 APK 内部只读目录，数据库无法写入；
+    因此优先使用 QStandardPaths 的 AppLocalDataLocation（App 私有可写目录）。
+    启动器 main.py 也会进一步覆盖本函数，这里作为兜底保证模块独立导入也安全。
+    """
+    global _ANDROID_APP_DIR
+    if _ANDROID_APP_DIR:
+        return _ANDROID_APP_DIR
+    _is_android = ("android" in sys.platform.lower()) or bool(os.environ.get("ANDROID_ARGUMENT"))
+    if _is_android:
+        try:
+            from PySide6.QtCore import QStandardPaths
+            d = QStandardPaths.writableLocation(
+                QStandardPaths.StandardLocation.AppLocalDataLocation)
+            if d:
+                os.makedirs(d, exist_ok=True)
+                _ANDROID_APP_DIR = d
+                return d
+        except Exception:
+            pass
+        _ANDROID_APP_DIR = os.path.dirname(os.path.abspath(__file__))
+        return _ANDROID_APP_DIR
     if getattr(sys, 'frozen', False):
         return os.path.dirname(sys.executable)
     return os.path.dirname(os.path.abspath(__file__))
