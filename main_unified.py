@@ -15079,6 +15079,17 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         ("实战", "🛡️", "实战中心", "#10B981"),
     ]
 
+    # 手机底部导航短标签：全部用纯中文，避免 Android 字体缺字形显示成方框
+    MOBILE_TAB_LABELS = {
+        "__home__": "首页",
+        "tab_raw_data": "开奖数据", "tab_pool": "智能选号", "tab_num_pool": "号码池",
+        "tab_smart_rec": "智能推荐", "tab_four_zones": "四区监控",
+        "tab_dashboard": "7×7盘面", "tab_diag_zones": "对角分区",
+        "tab_plan": "追号对冲", "tab_ambush": "反买收割",
+        "tab_backtest": "策略回测", "tab_monthly_bt": "月历回测",
+        "tab_pnl": "盈亏分析", "tab_live": "实战看板",
+    }
+
     def __init__(self):
         # QMainWindow 初始化：跳过两版父类 __init__，直接调用 QMainWindow
         QMainWindow.__init__(self)
@@ -15238,7 +15249,7 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
             day = m.group(2)[5:] if m else ""
             sp = re.search(r"特码[：:]\s*(\d{2}(?:（[^）]*）)?)", full)
             sp_txt = sp.group(1) if sp else "--"
-            return f"📡 {period} · {day} · 特码 {sp_txt} ···"
+            return f"{period} · {day} · 特码 {sp_txt} ···"
         except Exception:
             return full
 
@@ -15713,25 +15724,35 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         brand_row = QHBoxLayout()
         logo = QLabel("LQ")
         logo.setObjectName("MobileLogo")
-        logo.setFixedSize(30, 30)
+        logo.setFixedSize(28, 28)
         logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
         brand_row.addWidget(logo)
         name_box = QVBoxLayout()
         name_box.setSpacing(0)
-        brand = QLabel("LOTTOQUANT")
+        brand = QLabel("LottoQuant")
         brand.setObjectName("UniBrand")
-        sub = QLabel("一体化量化终端")
+        sub = QLabel("每日 21:32~21:45 自动同步")
         sub.setObjectName("UniSubBrand")
         name_box.addWidget(brand)
         name_box.addWidget(sub)
         brand_row.addLayout(name_box, 1)
-        live_dot = QLabel("●")
-        live_dot.setObjectName("MobileLiveDot")
-        live_dot.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        brand_row.addWidget(live_dot)
+
+        # 状态文字直接放在顶栏（参考图风格），不再占用底部一行
+        self.lbl_status = QLabel("● 系统就绪")
+        self.lbl_status.setObjectName("UniStatus")
+        self.lbl_status.setWordWrap(False)
+        self.lbl_status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        brand_row.addWidget(self.lbl_status, 0, Qt.AlignmentFlag.AlignRight)
+
+        self.btn_sync = QPushButton("同步")
+        self.btn_sync.setObjectName("mobile_sync")
+        self.btn_sync.setFixedSize(40, 40)
+        self.btn_sync.setToolTip("联网同步开奖数据")
+        self.btn_sync.clicked.connect(self.trigger_network_sync)
+        brand_row.addWidget(self.btn_sync)
         tv.addLayout(brand_row)
 
-        self.lbl_latest_draw = QLabel("📡 最近开奖：加载中…")
+        self.lbl_latest_draw = QLabel("最近开奖：加载中…")
         self.lbl_latest_draw.setObjectName("UniLatestDraw")
         self.lbl_latest_draw.setWordWrap(False)
         self.lbl_latest_draw.setSizePolicy(
@@ -15740,7 +15761,7 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         self.lbl_latest_draw.installEventFilter(self)
         tv.addWidget(self.lbl_latest_draw)
 
-        # ---------- 顶栏第二行：彩种 / 赔率 / 同步 / 导入 ----------
+        # ---------- 顶栏第二行：彩种 / 玩法 / 赔率 / 导入 ----------
         ctrl = QHBoxLayout()
         ctrl.setSpacing(6)
         self.cb_source = QComboBox()
@@ -15749,6 +15770,11 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         self.cb_source.setObjectName("MobileSource")
         self.cb_source.currentIndexChanged.connect(self.on_source_changed)
         ctrl.addWidget(self.cb_source, 3)
+
+        play_lbl = QLabel("特码")
+        play_lbl.setObjectName("MobileCtrlLabel")
+        play_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        ctrl.addWidget(play_lbl, 1)
 
         odds_box = QHBoxLayout()
         odds_box.setSpacing(2)
@@ -15766,13 +15792,7 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         self.edit_odds = self.edit_global_odds
         ctrl.addLayout(odds_box, 2)
 
-        self.btn_sync = QPushButton("⟳ 同步")
-        self.btn_sync.setObjectName("btn_action")
-        self.btn_sync.setMinimumWidth(0)
-        self.btn_sync.setToolTip("联网同步开奖数据")
-        self.btn_sync.clicked.connect(self.trigger_network_sync)
-        ctrl.addWidget(self.btn_sync, 2)
-        self.btn_import = QPushButton("⇩ 导入")
+        self.btn_import = QPushButton("导入")
         self.btn_import.setObjectName("btn_secondary")
         self.btn_import.setMinimumWidth(0)
         self.btn_import.setToolTip("导入本地数据文件")
@@ -15796,11 +15816,6 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         title_box.addWidget(self.lbl_page_title)
         title_box.addWidget(self.lbl_page_sub)
         pb.addLayout(title_box, 1)
-        self.btn_modules = QPushButton("☰ 功能")
-        self.btn_modules.setObjectName("mobile_modules")
-        self.btn_modules.setMinimumWidth(0)
-        self.btn_modules.clicked.connect(lambda: self._mobile_open_drawer("__all__"))
-        pb.addWidget(self.btn_modules)
         outer.addWidget(page_bar)
 
         # ---------- 页面栈：全宽显示 ----------
@@ -15823,89 +15838,121 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         self._apply_mobile_table_policy()
         outer.addWidget(self.stack, 1)
 
-        # ---------- 底部状态：极细一行，嵌在导航上方 ----------
-        self.lbl_status = QLabel("● 系统就绪")
-        self.lbl_status.setObjectName("UniStatus")
-        self.lbl_status.setMaximumHeight(20)
-        self.lbl_status.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        outer.addWidget(self.lbl_status)
+        # ---------- 底部导航：大号纯文字标签，横向可滑动，点击直接切页 ----------
         try:
-            self.statusBar().hide()
+            self.statusBar().hide()  # 状态已移到顶栏
         except Exception:
             pass
 
-        # ---------- 底部导航：首页 + 5 大分类，分类页用抽屉展开 ----------
-        nav = QFrame()
+        nav = QScrollArea()
         nav.setObjectName("MobileBottomNav")
-        nl = QHBoxLayout(nav)
-        nl.setContentsMargins(2, 4, 2, 4)
-        nl.setSpacing(0)
-        self._mobile_nav_buttons = {}
+        nav.setFrameShape(QFrame.Shape.NoFrame)
+        nav.setWidgetResizable(True)
+        nav.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        nav.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        nav.setFixedHeight(78)
+        nav.viewport().setStyleSheet("background:#0B1119;border:none;")
+        nav_host = QWidget()
+        nav_host.setObjectName("MobileNavHost")
+        nl = QHBoxLayout(nav_host)
+        nl.setContentsMargins(6, 4, 6, 4)
+        nl.setSpacing(5)
 
-        home_btn = QPushButton("⌂\n首页")
-        home_btn.setObjectName("mobile_tab")
-        home_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        home_btn.setFixedHeight(52)
-        home_btn.clicked.connect(self.goto_home)
-        nl.addWidget(home_btn)
-        self._mobile_nav_buttons["__home__"] = home_btn
-
-        for cat, icon, cat_name, _color in self.CATEGORY_META:
-            short = cat_name[:2]  # 数据中枢→数据，实战中心→实战
-            b = QPushButton(f"{icon}\n{short}")
+        self.nav_buttons = {}
+        self._mobile_nav_buttons = self.nav_buttons
+        tab_defs = [("__home__", "首页")]
+        for attr, _icon, title, _sub, _color, _cat in self.PAGE_REGISTRY:
+            tab_defs.append((attr, self.MOBILE_TAB_LABELS.get(attr, title[:4])))
+        for key, label in tab_defs:
+            b = QPushButton(label)
             b.setObjectName("mobile_tab")
-            b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            b.setFixedHeight(52)
-            b.setToolTip(f"展开 {cat_name} 的功能列表")
-            b.clicked.connect(lambda checked=False, k=cat: self._mobile_open_drawer(k))
+            b.setFixedSize(96, 68)
+            b.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+            self._style_mobile_tab(b, key == "__home__")
+            b.clicked.connect(lambda checked=False, a=key: self._safe_mobile_tab(a))
             nl.addWidget(b)
-            self._mobile_nav_buttons[cat] = b
+            self.nav_buttons[key] = b
+        nl.addStretch()
+        nav.setWidget(nav_host)
+        try:
+            QScroller.grabGesture(nav, QScroller.ScrollerGestureType.TouchGesture)
+        except Exception:
+            pass
         outer.addWidget(nav)
 
         self._ensure_legacy_top_controls()
         for btn in self.findChildren(QPushButton):
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-
-        # 分类按钮作为该分类所有页面的导航高亮目标；旧代码用 attr 直接查找仍可用
-        self.nav_buttons = {"__home__": home_btn}
-        for attr, _icon, _title, _sub, _color, cat in self.PAGE_REGISTRY:
-            self.nav_buttons[attr] = self._mobile_nav_buttons.get(cat, home_btn)
         self.goto_home()
 
-    def _mobile_open_drawer(self, cat):
-        """弹出分类功能抽屉；全部功能由顶栏「功能」按钮打开。"""
-        if cat == "__all__":
-            entries = list(self.PAGE_REGISTRY)
-            title = "全部功能 · 13 个模块"
-        else:
-            entries = [p for p in self.PAGE_REGISTRY if p[5] == cat]
-            meta = next((m for m in self.CATEGORY_META if m[0] == cat), None)
-            title = f"{meta[1]} {meta[2]}" if meta else cat
-        if not entries:
-            return
-        drawer = MobilePageDrawer(self, title, entries, self.goto_page)
-        drawer.exec()
+    def _safe_mobile_tab(self, attr):
+        """底部标签点击加保护：任何页面异常都不允许把 App 直接带崩。"""
+        try:
+            if attr == "__home__":
+                self.goto_home()
+            else:
+                self.goto_page(attr)
+        except Exception as exc:
+            try:
+                self.lbl_status.setText("● 页面切换失败：" + str(exc)[:40])
+            except Exception:
+                pass
+
+    def _style_mobile_tab(self, btn, active=False):
+        """底部导航大标签：直接给按钮内联样式，避免被全局 QSS 覆盖。"""
+        bg = "#1D63DC" if active else "#111C2B"
+        border = "#60A5FA" if active else "#223149"
+        fg = "#FFFFFF" if active else "#94A3B8"
+        weight = "900" if active else "700"
+        btn.setStyleSheet(
+            f"QPushButton{{background:{bg};border:1px solid {border};"
+            f"border-radius:12px;color:{fg};font-size:13px;font-weight:{weight};"
+            f"min-height:66px;padding:4px;}}"
+        )
 
     def _apply_mobile_table_policy(self, scope=None):
-        """表格按像素横向滑动，列宽不再被压缩成 '20...'；所有表格支持触摸拖动。"""
-        fm = QFontMetrics(QFont("Microsoft YaHei", 12))
+        """表格只做上下滚动：列宽按内容权重铺满屏宽，绝不出现横向滚动条。"""
         tables = scope.findChildren(QTableWidget) if scope is not None else self.findChildren(QTableWidget)
         for tbl in tables:
             try:
-                tbl.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
-                tbl.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+                ncol = max(1, tbl.columnCount())
+                fm = QFontMetrics(QFont("Microsoft YaHei", 10))
                 hdr = tbl.horizontalHeader()
                 hdr.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
-                hdr.setMinimumSectionSize(64)
-                for c in range(tbl.columnCount()):
-                    text = hdr.model().headerData(c, Qt.Orientation.Horizontal)
-                    width = fm.horizontalAdvance(str(text or "")) + 22
-                    # 有数据时参考首行内容，避免赔率/期号被截
+                hdr.setMinimumSectionSize(28)
+
+                weights = []
+                for c in range(ncol):
+                    text = str(hdr.model().headerData(c, Qt.Orientation.Horizontal) or "")
+                    w = fm.horizontalAdvance(text) + 14
                     if tbl.rowCount() > 0:
                         it = tbl.item(0, c)
                         if it is not None:
-                            width = max(width, fm.horizontalAdvance(it.text()) + 18)
-                    hdr.resizeSection(c, max(68, min(190, width)))
+                            w = max(w, min(150, fm.horizontalAdvance(it.text()) + 12))
+                    weights.append(min(160, max(38, w)))
+
+                # 预留竖向滚动条宽度，避免列宽总和比视口多出十几像素
+                avail = max(120, tbl.viewport().width() - 34)
+                total_w = float(sum(weights))
+                widths = [max(30, int(w * avail / total_w)) for w in weights]
+                diff = avail - sum(widths)
+                if diff:
+                    widths[-1] = max(30, widths[-1] + diff)
+                for c, w in enumerate(widths):
+                    hdr.resizeSection(c, w)
+                for _ in range(4):
+                    over = tbl.horizontalScrollBar().maximum()
+                    if over <= 0:
+                        break
+                    widths[-1] = max(20, widths[-1] - over - 2)
+                    hdr.resizeSection(ncol - 1, widths[-1])
+                    tbl.updateGeometry()
+
+                tbl.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+                tbl.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+                tbl.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+                tbl.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+                tbl.verticalHeader().setDefaultSectionSize(46)
                 tbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
                 tbl.setMinimumWidth(0)
                 tbl.setMaximumWidth(16777215)
@@ -15913,17 +15960,6 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
                 pass
             try:
                 QScroller.grabGesture(tbl, QScroller.ScrollerGestureType.TouchGesture)
-                scroller = QScroller.scroller(tbl)
-                props = scroller.scrollerProperties()
-                props.setScrollMetric(
-                    QScrollerProperties.ScrollMetric.HorizontalScrollSnapPolicy,
-                    QScrollerProperties.ScrollerSnapPolicy.NoSnap)
-                props.setScrollMetric(
-                    QScrollerProperties.ScrollMetric.VerticalScrollSnapPolicy,
-                    QScrollerProperties.ScrollerSnapPolicy.NoSnap)
-                props.setScrollMetric(
-                    QScrollerProperties.ScrollMetric.DragVelocitySmoothingFactor, 0.6)
-                scroller.setScrollerProperties(props)
             except Exception:
                 pass
         # 页签过宽时改为可左右滑动，避免整行被挤扁
@@ -16225,13 +16261,15 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         hero.setObjectName("UniHero")
         hero.setTextFormat(Qt.TextFormat.RichText)
         hero.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lay.addWidget(hero)
+        if not IS_MOBILE:  # 手机端顶栏已有品牌，首页不再重复大标题
+            lay.addWidget(hero)
 
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setObjectName("UniHomeScroll")
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.viewport().setStyleSheet("background:#0C121C;border:none;")
+        scroll = None if IS_MOBILE else QScrollArea()
+        if scroll is not None:
+            scroll.setWidgetResizable(True)
+            scroll.setObjectName("UniHomeScroll")
+            scroll.setFrameShape(QFrame.Shape.NoFrame)
+            scroll.viewport().setStyleSheet("background:#0C121C;border:none;")
         inner = QWidget()
         inner.setObjectName("UniHomeInner")
         inner_lay = QVBoxLayout(inner)
@@ -16249,7 +16287,7 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
             else:
                 sec_lay.setContentsMargins(16, 12, 16, 14)
                 sec_lay.setSpacing(10)
-            h = QLabel(f"{cat_icon}  {cat_name}")
+            h = QLabel(cat_name if IS_MOBILE else f"{cat_icon}  {cat_name}")
             h.setStyleSheet(UITypography.title(f"color:{cat_color};"))
             sec_lay.addWidget(h)
 
@@ -16270,8 +16308,11 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
             sec_lay.addLayout(grid)
             inner_lay.addWidget(sec)
         inner_lay.addStretch()
-        scroll.setWidget(inner)
-        lay.addWidget(scroll, 1)
+        if scroll is not None:
+            scroll.setWidget(inner)
+            lay.addWidget(scroll, 1)
+        else:
+            lay.addWidget(inner, 1)
         return page
 
     def _make_module_card(self, attr, icon, title, subtitle, color):
@@ -16414,20 +16455,15 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
 
     def _highlight_nav(self, attr):
         if IS_MOBILE and hasattr(self, "_mobile_nav_buttons"):
-            active = self._mobile_nav_buttons.get("__home__")
             entry = next((p for p in self.PAGE_REGISTRY if p[0] == attr), None)
-            if entry is not None:
-                active = self._mobile_nav_buttons.get(entry[5], active)
-                if hasattr(self, "lbl_page_title"):
-                    self.lbl_page_title.setText(entry[2])
-                    self.lbl_page_sub.setText(entry[3])
+            if entry is not None and hasattr(self, "lbl_page_title"):
+                self.lbl_page_title.setText(entry[2])
+                self.lbl_page_sub.setText(entry[3])
             elif hasattr(self, "lbl_page_title"):
                 self.lbl_page_title.setText("总览")
                 self.lbl_page_sub.setText("全部功能与核心指标")
-            for btn in self._mobile_nav_buttons.values():
-                btn.setProperty("active", btn is active)
-                btn.style().unpolish(btn)
-                btn.style().polish(btn)
+            for key, btn in self._mobile_nav_buttons.items():
+                self._style_mobile_tab(btn, key == attr)
             return
         for key, btn in self.nav_buttons.items():
             if key == attr:
@@ -16473,15 +16509,19 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
             extra += """
             QFrame#MobileTop { background:#0F1724;border-bottom:1px solid #1D2A3C; }
             QLabel#MobileLogo {
-                background:#38BDF8;color:#06131F;border-radius:9px;
-                font-size:12px;font-weight:900;letter-spacing:1px;
+                background:#12243A;color:#38BDF8;border-radius:8px;
+                font-size:17px;font-weight:900;
             }
-            QLabel#UniBrand { color:#F8FAFC;font-size:15px;font-weight:900;letter-spacing:1px; }
+            QLabel#UniBrand { color:#38BDF8;font-size:16px;font-weight:900;letter-spacing:0px; }
             QLabel#UniSubBrand { color:#64748B;font-size:9px;font-weight:600; }
-            QLabel#MobileLiveDot { color:#10B981;font-size:12px; }
+            QLabel#UniStatus { color:#10B981;font-size:9px;padding:0 4px; }
             QLabel#UniLatestDraw {
                 background:#131E2E;border:1px solid #243349;border-radius:9px;
                 color:#FBBF24;font-size:11px;padding:5px 9px;
+            }
+            QPushButton#mobile_sync {
+                background:#12945E;border:1px solid #34D399;border-radius:20px;
+                color:#FFFFFF;font-size:11px;font-weight:800;
             }
             QLabel#MobileCtrlLabel { color:#94A3B8;font-size:11px; }
             QComboBox#MobileSource { background:#131E2E;border:1px solid #2A3A50;
@@ -16491,21 +16531,16 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
             QFrame#MobilePageBar { background:#0B1119;border-bottom:1px solid #172232; }
             QLabel#MobilePageTitle { color:#F8FAFC;font-size:14px;font-weight:900; }
             QLabel#MobilePageSub { color:#64748B;font-size:9px; }
-            QPushButton#mobile_modules {
-                background:#182338;border:1px solid #2F4260;border-radius:14px;
-                color:#93C5FD;font-size:11px;padding:4px 11px;min-height:26px;
-            }
-            QFrame#MobileBottomNav {
+            QScrollArea#MobileBottomNav {
                 background:#0B1119;border-top:1px solid #1D2A3C;
             }
+            QWidget#MobileNavHost { background:#0B1119; }
             QPushButton#mobile_tab {
-                background:transparent;border:none;border-top:2px solid transparent;
-                color:#64748B;font-size:9px;padding:2px 0;line-height:125%;
+                background:#111C2B;border:1px solid #223149;border-radius:10px;
+                color:#94A3B8;font-size:11px;font-weight:700;
             }
             QPushButton#mobile_tab[active="true"] {
-                color:#38BDF8;border-top:2px solid #38BDF8;font-weight:800;
-                background:qlineargradient(x1:0,y1:0,x2:0,y2:1,
-                    stop:0 rgba(56,189,248,0.10), stop:1 rgba(56,189,248,0));
+                background:#1D63DC;border:1px solid #60A5FA;color:#FFFFFF;font-weight:900;
             }
             QPushButton#drawer_close { background:#1A2434;border:1px solid #2B3A50;
                 border-radius:8px;color:#94A3B8;font-size:12px; }
