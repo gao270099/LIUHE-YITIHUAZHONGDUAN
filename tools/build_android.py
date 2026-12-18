@@ -25,7 +25,51 @@ import sys
 import urllib.request
 from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+def _detect_project_root():
+    """自动定位源码根目录：main.py + main_unified.py 所在目录。
+
+    兼容两种上传结构：
+      A) 仓库根就是工程根（main.py 在仓库根）
+      B) 工程放在仓库的子目录（如 android_app/main.py）
+    """
+    start = Path(__file__).resolve()
+    candidates = []
+    # 从 tools/ 向上逐级
+    for p in [start.parent] + list(start.parents):
+        candidates.append(p)
+        # 也纳入其下一级子目录（覆盖 android_app/ 这种）
+        try:
+            candidates += [c for c in p.iterdir() if c.is_dir()]
+        except Exception:
+            pass
+    seen = set()
+    for c in candidates:
+        key = str(c.resolve())
+        if key in seen:
+            continue
+        seen.add(key)
+        if (c / "main.py").is_file() and (c / "main_unified.py").is_file():
+            return c
+    # 找不到时回退到脚本上级，并给出清晰诊断
+    fallback = start.parent.parent
+    print("[build][ERROR] 未找到同时包含 main.py 与 main_unified.py 的目录。", flush=True)
+    print("[build][ERROR] 当前仓库结构（前3层）：", flush=True)
+    base = start.parent.parent
+    for dp, dn, fn in os.walk(base):
+        depth = os.path.relpath(dp, base).count(os.sep)
+        if depth >= 3:
+            dn[:] = []
+            continue
+        for d in list(dn):
+            if d in (".git", "__pycache__", "build", "dist"):
+                dn.remove(d)
+        print("[build]   " + os.path.relpath(dp, base) + "/ -> " + ",".join(sorted(fn)[:8]), flush=True)
+    return fallback
+
+
+PROJECT_ROOT = _detect_project_root()
+log_dir = "PROJECT_ROOT = " + str(PROJECT_ROOT)
+print("[build] " + log_dir, flush=True)
 BUILD_FOLDER = PROJECT_ROOT / "build" / "android"
 STAGING_FOLDER = BUILD_FOLDER / "app"
 WHEELS_FOLDER = BUILD_FOLDER / "wheels"
@@ -173,7 +217,9 @@ def patch_specs(p4a_dir):
         app["source.exclude_dirs"] = "deployment,bin,.buildozer,build,dist,wheels"
         app["android.permissions"] = "INTERNET,ACCESS_NETWORK_STATE,WAKE_LOCK"
         app["android.api"] = "34"
-        app["android.minapi"] = "24"
+        # minapi 必须与 PySide6 Android wheel 的 NDK target API 一致（r28c => 28）
+        # 否则 buildozer 1.6+ 报 minapi/NDK API mismatch
+        app["android.minapi"] = "28"
         app["android.accept_sdk_license"] = "True"
         app["android.skip_update"] = "True"
         existing = [x.strip() for x in app.get("requirements", "").split(",") if x.strip()]
@@ -227,8 +273,10 @@ def main():
         run(command + [f"--config-file={dspec}"], cwd=STAGING_FOLDER, env=get_build_env())
         patch_specs(p4a_dir)  # 二次 deploy 会覆盖 spec，重新 patch
 
-    # 构建 APK
-    run([sys.executable, "-m", "buildozer", "android", "debug"],
+    # 构建 APK（加 allow-minsdk-ndkapi-mismatch 兜底，兼容不同 buildozer/p4a 版本
+    # 对 minapi 与 NDK API 一致性的严格校验）
+    run([sys.executable, "-m", "buildozer", "android", "debug",
+         "--allow-minsdk-ndkapi-mismatch"],
         cwd=STAGING_FOLDER, env=get_build_env())
 
     # 收集 APK
