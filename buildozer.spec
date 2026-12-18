@@ -1,30 +1,30 @@
 [app]
-title = LottoQuant
-package.name = lottoquant
-package.domain = com.lottoquant
-source.dir = .
-source.include_exts = py,db,pkl,json,txt,qss
-source.exclude_exts = spec,md,yml,yaml,log
-source.exclude_dirs = dist,build,.git,.github,__pycache__,tests
-version = 1.0
+title = LottoQuant_Android
+project_dir = ./
+input_file = ./main.py
+project_file = None
+exec_directory = ./
+icon = None
+
+[python]
+python_path = 
+version = 3.11
+
+[android]
 orientation = portrait
-fullscreen = 0
+plugins = platforms_qtforandroid,imageformats_qsvg,iconengines_qsvgicon
 
-# 纯 Python / 有 Android wheel 的依赖。pandas 已用本地 pandas_compat 替代，不在此列。
-requirements = pyside6,shiboken6,numpy,requests,urllib3,beautifulsoup4,certifi
-
-# 网络同步开奖数据所需权限
-android.permissions = INTERNET,ACCESS_NETWORK_STATE,WAKE_LOCK
-
-# Android 目标 API
-android.api = 34
-android.minapi = 24
-android.ndk = 26.1.10909125
-android.sdk = 34
-
-# arm64-v8a 覆盖绝大多数现代真机
-android.arch = arm64-v8a
+[qt]
+modules = Core,Gui,Widgets
 
 [buildozer]
-log_level = 2
-warn_on_root = 0
+mode = debug
+requirements = pyside6,shiboken6,numpy,requests,urllib3,beautifulsoup4,certifi
+android_api = 34
+ndk_api = 28
+arch = arm64-v8a
+orientation = portrait
+
+[extra]
+ignore_dirs = dist,build,.git,.github,__pycache__
+exclude_modules = pandas,matplotlib,torch,tensorflow,pygame
