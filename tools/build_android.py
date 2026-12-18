@@ -220,6 +220,7 @@ def patch_specs(p4a_dir):
         # minapi 必须与 PySide6 Android wheel 的 NDK target API 一致（r28c => 28）
         # 否则 buildozer 1.6+ 报 minapi/NDK API mismatch
         app["android.minapi"] = "28"
+        app["android.ndk_api"] = "28"
         app["android.accept_sdk_license"] = "True"
         app["android.skip_update"] = "True"
         existing = [x.strip() for x in app.get("requirements", "").split(",") if x.strip()]
@@ -231,6 +232,8 @@ def patch_specs(p4a_dir):
         with bspec.open("w", encoding="utf8") as f:
             cfg.write(f)
         log(f"patched buildozer.spec requirements={app['requirements']}")
+        log(f"patched buildozer.spec android.api={app.get('android.api')} "
+            f"android.minapi={app.get('android.minapi')} (must be 28)")
 
 
 def main():
@@ -239,6 +242,9 @@ def main():
     ap.add_argument("--ndk-path", required=True, help="Android NDK 根目录")
     ap.add_argument("--arch", choices=["aarch64", "x86_64"], default="aarch64")
     args = ap.parse_args()
+
+    # 版本标记：日志首行即可确认跑的是不是最新脚本（minapi=28 + allow-mismatch）
+    log("=== BUILD SCRIPT v3 (2026-12-18) minapi=28 + allow-minsdk-ndkapi-mismatch ===")
 
     import PySide6
     version = PySide6.__version__
