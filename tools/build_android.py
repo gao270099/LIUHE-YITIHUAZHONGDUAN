@@ -91,6 +91,40 @@ REQUIREMENTS = [
     "idna",
 ]
 
+# ★ 必需的 Qt 插件（<category>_<name> 格式）。platforms_qtforandroid 是 Qt
+#   Android 平台插件，缺失会导致 QtLoader 在 Java 层加载 .so 阶段就失败，
+#   Python 解释器根本启动不了 —— 表现为「打开即闪退、无任何日志」。
+#   注意：必须【追加】到 deploy 自动检测的 plugins 里，绝不能覆盖整个字段。
+REQUIRED_QT_PLUGINS = [
+    "platforms_qtforandroid",
+    "imageformats_qsvg",
+    "iconengines_qsvgicon",
+]
+
+# ★ 官方验证过的 slim recipe 代码：读取 deploy 生成的 modules/plugins/local_libs，
+# 构造 native_libs（含 plugins_<name>）注入 PySide6 recipe 的 build_arch，
+# 确保 Qt 库与平台插件 .so 被复制进 APK 的 lib/<abi>/ 目录。
+SLIM_RECIPE_CODE = '''
+
+class SlimPySideRecipe(PySideRecipe):
+    def build_arch(self, arch):
+        super().build_arch(arch)
+        qt_modules = __QT_MODULES__
+        native_libs = __NATIVE_LIBS__
+        libs_dir = Path(self.ctx.get_libs_dir(arch.arch))
+        package_dir = Path(self.ctx.get_python_install_dir(arch.arch)) / "PySide6"
+        keep_libs = {f"lib{name}_{arch.arch}.so" for name in native_libs}
+        for qt_lib in (package_dir / "Qt" / "lib").iterdir():
+            if qt_lib.name not in keep_libs:
+                (libs_dir / qt_lib.name).unlink(missing_ok=True)
+        for folder in ("Qt", "include", "typesystems", "glue", "scripts"):
+            shutil.rmtree(package_dir / folder, ignore_errors=True)
+        for binding in package_dir.glob("Qt*.abi3.so"):
+            if binding.name.removesuffix(".abi3.so").removeprefix("Qt") not in qt_modules:
+                binding.unlink()
+                binding.with_name(binding.name.replace(".abi3.so", ".pyi")).unlink(missing_ok=True)
+'''
+
 P4A_REPOSITORY = "https://github.com/kivy/python-for-android.git"
 # p4a commit 留空则由 deploy 工具决定；如需固定可在这里写死 commit hash
 P4A_COMMIT = os.environ.get("P4A_COMMIT", "")
@@ -143,7 +177,7 @@ def download_wheel(package, version, arch):
     return dest
 
 
-def stage_sources():
+def stage_sources(force_safe_mode=False):
     if STAGING_FOLDER.exists():
         shutil.rmtree(STAGING_FOLDER)
     STAGING_FOLDER.mkdir(parents=True)
@@ -155,6 +189,16 @@ def stage_sources():
     shutil.copytree(compat, STAGING_FOLDER / "pandas_compat")
     assets_src = PROJECT_ROOT / "assets"
     shutil.copytree(assets_src, STAGING_FOLDER / "assets")
+
+    # 安全模式：在源码目录放标记文件。main.py 的 safe_mode_requested()
+    # 会检测 __file__ 同级的 lotto_safe_mode，从而只起空白 Qt 窗口。
+    marker = STAGING_FOLDER / "lotto_safe_mode"
+    if force_safe_mode:
+        marker.write_text("1", encoding="utf-8")
+        log("FORCE SAFE MODE: 已放入 lotto_safe_mode 标记，APK 将只起空白 Qt 窗口")
+    else:
+        if marker.exists():
+            marker.unlink()
 
     # buildozer 会把 main.py 作为入口。放入最小 buildozer.spec 占位，
     # 稍后由 deploy --init 生成正式版本再 patch。
@@ -194,10 +238,17 @@ def patch_specs(p4a_dir):
         if not cfg.has_section("android"):
             cfg.add_section("android")
         cfg["android"]["orientation"] = "portrait"
-        cfg["android"]["plugins"] = "imageformats_qsvg,iconengines_qsvgicon"
+        # ★ 关键修复：保留 deploy 自动检测到的插件，再【追加】必需插件。
+        # 之前 hardcode 覆盖整个字段，把 platforms_qtforandroid 抹掉了，
+        # 导致 APK 缺 Qt 平台插件 → Java 层 QtLoader 加载失败 → 闪退。
+        existing_plugins = [x.strip() for x in cfg["android"].get("plugins", "").split(",") if x.strip()]
+        merged_plugins = list(dict.fromkeys(existing_plugins + REQUIRED_QT_PLUGINS))
+        cfg["android"]["plugins"] = ",".join(merged_plugins)
         with dspec.open("w", encoding="utf8") as f:
             cfg.write(f)
-        log("patched pysidedeploy.spec")
+        log(f"patched pysidedeploy.spec plugins={cfg['android']['plugins']}")
+        if "platforms_qtforandroid" not in merged_plugins:
+            log("[WARN] platforms_qtforandroid 未进入 plugins，APK 将闪退！")
 
     # buildozer.spec
     bspec = STAGING_FOLDER / "buildozer.spec"
@@ -237,15 +288,58 @@ def patch_specs(p4a_dir):
             f"android.minapi={app.get('android.minapi')} (must be 28)")
 
 
+def slim_pyside_recipe():
+    """把 deploy 检测到的 Qt 模块/插件注入 PySide6 recipe，确保平台插件进 APK。"""
+    dspec = STAGING_FOLDER / "pysidedeploy.spec"
+    if not dspec.exists():
+        log("[WARN] pysidedeploy.spec 不存在，跳过 slim recipe")
+        return
+    cfg = configparser.ConfigParser(interpolation=None)
+    cfg.optionxform = str
+    cfg.read(dspec, encoding="utf8")
+    qt_modules = [x.strip() for x in cfg["qt"].get("modules", "").split(",") if x.strip()]
+    # 官方 deploy 生成的是 Core/Gui/Widgets；若写成 QtCore/QtGui 则去掉冗余 Qt 前缀
+    qt_modules = [m[2:] if m.startswith("Qt") and len(m) > 2 else m for m in qt_modules]
+    plugins = [x.strip() for x in cfg["android"].get("plugins", "").split(",") if x.strip()]
+    # 确保平台插件一定在（双保险）
+    for req in REQUIRED_QT_PLUGINS:
+        if req not in plugins:
+            plugins.append(req)
+    local_libs = [x.strip() for x in cfg["buildozer"].get("local_libs", "").split(",") if x.strip()]
+    native_libs = [f"Qt6{m}" for m in qt_modules]
+    native_libs += [f"plugins_{p}" for p in plugins]
+    native_libs += [l for l in local_libs if l]
+    native_libs = sorted(set(native_libs))
+    # 强制把平台插件的 native lib 名加进列表
+    if "plugins_platforms_qtforandroid" not in native_libs:
+        native_libs.append("plugins_platforms_qtforandroid")
+
+    recipe_file = STAGING_FOLDER / "deployment" / "recipes" / "PySide6" / "__init__.py"
+    if not recipe_file.exists():
+        log(f"[WARN] PySide6 recipe 不存在，跳过 slim: {recipe_file}")
+        return
+    code = (SLIM_RECIPE_CODE
+            .replace("__QT_MODULES__", repr(qt_modules))
+            .replace("__NATIVE_LIBS__", repr(native_libs)))
+    with recipe_file.open("a", encoding="utf8") as f:
+        f.write(code)
+    log(f"slim PySide6 recipe: modules={qt_modules}")
+    log(f"slim PySide6 recipe native_libs={native_libs}")
+    if "plugins_platforms_qtforandroid" not in native_libs:
+        log("[ERROR] 平台插件未进入 native_libs，APK 会闪退！")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sdk-path", required=True, help="Android SDK 根目录")
     ap.add_argument("--ndk-path", required=True, help="Android NDK 根目录")
     ap.add_argument("--arch", choices=["aarch64", "x86_64"], default="aarch64")
+    ap.add_argument("--force-safe-mode", action="store_true",
+                    help="打出只含空白 Qt 窗口的 APK，用于闪退二分定位")
     args = ap.parse_args()
 
-    # 版本标记：日志首行即可确认跑的是不是最新脚本（minapi=28 + allow-mismatch）
-    log("=== BUILD SCRIPT v5 (2026-12-18) DIAGNOSTIC launcher + minapi=28 + APK collect fixed ===")
+    # 版本标记：日志首行即可确认跑的是不是最新脚本
+    log("=== BUILD SCRIPT v7 (2026-12-18) FIX Qt platform plugin (platforms_qtforandroid) ===")
 
     import PySide6
     version = PySide6.__version__
@@ -255,7 +349,7 @@ def main():
     pyside_wheel = download_wheel("pyside6", version, args.arch)
     shiboken_wheel = download_wheel("shiboken6", version, args.arch)
 
-    stage_sources()
+    stage_sources(force_safe_mode=args.force_safe_mode)
 
     deploy_tool = Path(sys.executable).parent / "pyside6-android-deploy"
     command = [
@@ -279,6 +373,10 @@ def main():
     if dspec.exists():
         run(command + [f"--config-file={dspec}"], cwd=STAGING_FOLDER, env=get_build_env())
         patch_specs(p4a_dir)  # 二次 deploy 会覆盖 spec，重新 patch
+
+    # ★ 关键：二次 deploy 重新生成了 recipe，必须在最后一次 deploy 之后注入 slim，
+    # 把 platforms_qtforandroid 等平台插件纳入 native_libs，否则 APK 缺平台插件→闪退。
+    slim_pyside_recipe()
 
     # 构建 APK（加 allow-minsdk-ndkapi-mismatch 兜底，兼容不同 buildozer/p4a 版本
     # 对 minapi 与 NDK API 一致性的严格校验）
