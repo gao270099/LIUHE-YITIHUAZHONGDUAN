@@ -215,7 +215,8 @@ def patch_specs(p4a_dir):
         app["orientation"] = "portrait"
         app["source.include_exts"] = "py,db,pkl,json,txt,qss"
         app["source.exclude_dirs"] = "deployment,bin,.buildozer,build,dist,wheels"
-        app["android.permissions"] = "INTERNET,ACCESS_NETWORK_STATE,WAKE_LOCK"
+        app["android.permissions"] = ("INTERNET,ACCESS_NETWORK_STATE,WAKE_LOCK,"
+                                      "WRITE_EXTERNAL_STORAGE,READ_EXTERNAL_STORAGE")
         app["android.api"] = "34"
         # minapi 必须与 PySide6 Android wheel 的 NDK target API 一致（r28c => 28）
         # 否则 buildozer 1.6+ 报 minapi/NDK API mismatch
@@ -244,7 +245,7 @@ def main():
     args = ap.parse_args()
 
     # 版本标记：日志首行即可确认跑的是不是最新脚本（minapi=28 + allow-mismatch）
-    log("=== BUILD SCRIPT v4 (2026-12-18) minapi=28 + APK collect paths fixed ===")
+    log("=== BUILD SCRIPT v5 (2026-12-18) DIAGNOSTIC launcher + minapi=28 + APK collect fixed ===")
 
     import PySide6
     version = PySide6.__version__
