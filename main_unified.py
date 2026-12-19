@@ -196,6 +196,60 @@ def _ptr(obj):
         return id(obj)
 
 
+def _install_tap(widget, callback, threshold=12):
+    """把「按下即触发」改成真正的点击判定。
+
+    【v10 关键修复】入口卡片 / 数据卡片原来在 mousePressEvent 里直接跳转或弹窗，
+    手指一碰屏幕就切页 —— 根本没法滑动；而且切页时 QScroller 还握着手势状态，
+    是「进入页面后一滑就闪退」的直接诱因。
+
+    现在：按下只记录起点；抬起时位移 <= threshold 且时长 < 0.6s 才算点击。
+    """
+    state = {"pos": None, "t": 0.0}
+
+    def _pt(ev):
+        try:
+            return ev.position().toPoint()
+        except Exception:
+            try:
+                return ev.pos()
+            except Exception:
+                return None
+
+    def press(ev):
+        state["pos"] = _pt(ev)
+        state["t"] = _now()
+        try:
+            ev.ignore()  # 不吞事件，交给外层滚动容器
+        except Exception:
+            pass
+
+    def release(ev):
+        p0 = state["pos"]
+        state["pos"] = None
+        if p0 is None:
+            return
+        p1 = _pt(ev)
+        if p1 is None:
+            return
+        try:
+            moved = (p1 - p0).manhattanLength()
+        except Exception:
+            moved = 999
+        try:
+            ev.ignore()
+        except Exception:
+            pass
+        if moved <= threshold and (_now() - state["t"]) < 0.6:
+            try:
+                callback()
+            except Exception:
+                pass
+
+    widget.mousePressEvent = press
+    widget.mouseReleaseEvent = release
+
+
 def _cell_text_fast(table, row, col):
     """卡片正文用的快速读取：不取字体颜色（省掉每格一次 QBrush/QColor 构造）。"""
     txt = ""
@@ -381,22 +435,20 @@ class MobilePageScrollArea(QScrollArea):
             # 60fps + 更跟手的减速度，并允许点击穿透（否则点卡片会被手势吞掉）。
             sc = QScroller.scroller(self.viewport())
             if sc is not None:
+                # 【v10 回退】上一版把 DecelerationFactor / DragStartDistance /
+                # MaximumClickThroughVelocity / OvershootScrollTime 也改了，
+                # 其中 DragStartDistance≈0 会让任何抖动都被判成拖拽，
+                # MaximumClickThroughVelocity=0 会彻底吞掉点击，
+                # 在真机上表现为「滑不动 + 点卡片没反应 + 偶发崩溃」。
+                # 这里只保留两项安全改动：60fps + 关闭越界回弹。
                 props = QScrollerProperties()
-                props.setScrollMetric(
-                    QScrollerProperties.ScrollMetric.OvershootDragResistanceFactor, 0.0)
-                props.setScrollMetric(
-                    QScrollerProperties.ScrollMetric.OvershootScrollDistanceFactor, 0.0)
-                props.setScrollMetric(
-                    QScrollerProperties.ScrollMetric.OvershootScrollTime, 0.0)
-                props.setScrollMetric(
-                    QScrollerProperties.ScrollMetric.DecelerationFactor, 0.35)
                 props.setScrollMetric(
                     QScrollerProperties.ScrollMetric.FrameRate,
                     QScrollerProperties.FrameRates.Fps60)
                 props.setScrollMetric(
-                    QScrollerProperties.ScrollMetric.DragStartDistance, 0.001)
+                    QScrollerProperties.ScrollMetric.OvershootDragResistanceFactor, 0.0)
                 props.setScrollMetric(
-                    QScrollerProperties.ScrollMetric.MaximumClickThroughVelocity, 0.0)
+                    QScrollerProperties.ScrollMetric.OvershootScrollDistanceFactor, 0.0)
                 sc.setScrollerProperties(props)
         except Exception:
             pass
@@ -527,7 +579,7 @@ class MobileRowDetailDialog(QDialog):
         val.setWordWrap(True)
         v.addWidget(val)
         row.setCursor(Qt.CursorShape.PointingHandCursor)
-        row.mousePressEvent = lambda ev, c=col: self._fire(c)
+        _install_tap(row, lambda c=col: self._fire(c))
         return row
 
     def _fire(self, col):
@@ -715,7 +767,7 @@ class MobileCardTable(QWidget):
             cv.addWidget(lab)
 
         card.setCursor(Qt.CursorShape.PointingHandCursor)
-        card.mousePressEvent = lambda ev, r=row: self._open_detail(r)
+        _install_tap(card, lambda r=row: self._open_detail(r))
         return card
 
     def _open_detail(self, row):
@@ -16368,11 +16420,23 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
 
         self.apply_theme()
         self.init_ui()
-        self.auto_scan_local_first()
+        if IS_MOBILE:
+            # 【v10】手机端把「数据加载 + 13 页全量渲染」延后到窗口显示之后：
+            # 启动先出界面，再灌数据，避免长时间白屏与 ANR。
+            QTimer.singleShot(300, self._deferred_startup)
+        else:
+            self.auto_scan_local_first()
 
         self.poll_timer = QTimer(self)
         self.poll_timer.timeout.connect(self.check_auto_sync_schedule)
         self.poll_timer.start(30000)
+
+    def _deferred_startup(self):
+        """手机端延后启动：数据加载 + 全量渲染（异常不外泄，避免启动崩溃）。"""
+        try:
+            self.auto_scan_local_first()
+        except Exception as exc:
+            print(f"[startup] deferred: {exc}", flush=True)
 
     def _install_mobile_guard(self):
         """手机端兜底：任何未捕获异常只记录、不让 App 直接退出。"""
@@ -17056,8 +17120,18 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         self.btn_import.setToolTip("导入本地数据文件")
         self.btn_import.clicked.connect(self.import_file_or_db)
         ctrl.addWidget(self.btn_import, 2)
-        tv.addLayout(ctrl)
-        tv.addWidget(self.lbl_status)
+
+        # 【v10】彩种/赔率/导入/状态 默认收起：首页原本被顶栏吃掉近一半屏幕。
+        # 点页面标题栏右侧「设置」按钮展开。
+        self._top_ctrl_box = QWidget()
+        self._top_ctrl_box.setObjectName("TopCtrlBox")
+        _cw = QVBoxLayout(self._top_ctrl_box)
+        _cw.setContentsMargins(0, 0, 0, 0)
+        _cw.setSpacing(6)
+        _cw.addLayout(ctrl)
+        _cw.addWidget(self.lbl_status)
+        self._top_ctrl_box.setVisible(False)
+        tv.addWidget(self._top_ctrl_box)
         outer.addWidget(top)
 
         # ---------- 页面标题栏：当前页名 + 功能目录入口 ----------
@@ -17075,6 +17149,13 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         title_box.addWidget(self.lbl_page_title)
         title_box.addWidget(self.lbl_page_sub)
         pb.addLayout(title_box, 1)
+
+        self.btn_top_toggle = QPushButton("设置")
+        self.btn_top_toggle.setObjectName("btn_secondary")
+        self.btn_top_toggle.setFixedHeight(32)
+        self.btn_top_toggle.setToolTip("展开/收起彩种、赔率、导入与状态")
+        self.btn_top_toggle.clicked.connect(self._toggle_top_ctrl)
+        pb.addWidget(self.btn_top_toggle, 0, Qt.AlignmentFlag.AlignVCenter)
         outer.addWidget(page_bar)
 
         # ---------- 页面栈：全宽显示 ----------
@@ -17095,7 +17176,7 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
                 continue
             try:
                 if page.layout() is not None:
-                    page.layout().setContentsMargins(10, 10, 10, 24)
+                    page.layout().setContentsMargins(12, 12, 12, 40)
                     page.layout().setSpacing(10)
             except Exception:
                 pass
@@ -17162,6 +17243,16 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         self._mobile_sync.start()
 
         self.goto_home()
+
+    def _toggle_top_ctrl(self):
+        """展开 / 收起顶栏的彩种、赔率、导入与状态行。"""
+        try:
+            box = getattr(self, "_top_ctrl_box", None)
+            if box is None:
+                return
+            box.setVisible(not box.isVisible())
+        except Exception:
+            pass
 
     def _mobile_sync_tick(self):
         if not IS_MOBILE:
@@ -17292,7 +17383,7 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         cl.addWidget(arrow, 0, Qt.AlignmentFlag.AlignVCenter)
 
         card.setCursor(Qt.CursorShape.PointingHandCursor)
-        card.mousePressEvent = lambda ev, a=attr: self._safe_mobile_tab(a)
+        _install_tap(card, lambda a=attr: self._safe_mobile_tab(a))
         return card
 
     def _make_section_head(self, name, color, count):
@@ -17874,7 +17965,7 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         pv.addLayout(tv, 1)
 
         outer.addWidget(panel)
-        card.mousePressEvent = lambda e, a=attr: self.goto_page(a)
+        _install_tap(card, lambda a=attr: self.goto_page(a))
         return card
 
     # ---------- 页面导航 ----------
