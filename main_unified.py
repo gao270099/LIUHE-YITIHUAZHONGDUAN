@@ -24,10 +24,11 @@ from PySide6.QtWidgets import (
     QPushButton, QDoubleSpinBox, QSpinBox, QCheckBox, QGroupBox,
     QHeaderView, QMessageBox, QTextEdit, QSplitter, QFileDialog, QDialog,
     QLineEdit, QSizePolicy, QFrame, QStackedWidget, QScrollArea, QGridLayout, QTabBar,
-    QAbstractItemView, QScroller, QScrollerProperties, QToolButton
+    QAbstractItemView, QScroller, QScrollerProperties, QToolButton,
+    QPlainTextEdit, QAbstractScrollArea
 )
 from PySide6.QtCore import (Qt, QThread, Signal, QTimer, QObject, QSize, QEvent,
-                            QRect, QPoint)
+                            QRect, QPoint, QDateTime)
 from PySide6.QtGui import QColor, QFont, QIntValidator, QPainter, QFontMetrics
 
 # ============================================================================
@@ -169,6 +170,61 @@ def _esc(text):
         return str(text).replace("<", "&lt;").replace(">", "&gt;")
 
 
+def _now():
+    """当前秒数（高精度）。
+
+    【注意】本文件顶部 `from datetime import time` 会把标准库 time 模块覆盖掉，
+    直接写 time.monotonic() 会抛 AttributeError —— 这里统一走 Qt 的时钟。
+    """
+    try:
+        return QDateTime.currentMSecsSinceEpoch() / 1000.0
+    except Exception:
+        return 0.0
+
+
+def _ptr(obj):
+    """稳定的 C++ 对象身份。
+
+    Python 的 id() 会被复用：镜像被回收后，新建对象的 id 可能与旧对象相同，
+    mirror_tables 就会把「已销毁的镜像」当成匹配项去访问 → 随机段错误闪退。
+    这里改用 C++ 侧指针，销毁后不会复用。
+    """
+    try:
+        import shiboken6
+        return shiboken6.getCppPointer(obj)[0]
+    except Exception:
+        return id(obj)
+
+
+def _cell_text_fast(table, row, col):
+    """卡片正文用的快速读取：不取字体颜色（省掉每格一次 QBrush/QColor 构造）。"""
+    txt = ""
+    try:
+        it = table.item(row, col)
+    except Exception:
+        it = None
+    if it is not None:
+        try:
+            txt = it.text() or ""
+        except Exception:
+            txt = ""
+    if not txt.strip():
+        try:
+            w = table.cellWidget(row, col)
+        except Exception:
+            w = None
+        if w is not None:
+            for getter in ("text", "currentText", "toPlainText"):
+                try:
+                    v = getattr(w, getter)()
+                    if v:
+                        txt = str(v)
+                        break
+                except Exception:
+                    continue
+    return _clean_text(txt)
+
+
 def _cell_text(table, row, col):
     """读取单元格文本（含 cellWidget 里的文字），返回 (文本, 颜色)。永不返回省略内容。"""
     txt = ""
@@ -307,9 +363,71 @@ class MobilePageScrollArea(QScrollArea):
             pass
         self.setWidget(page_widget)
         try:
+            # 页面自身也要深色底：模块二级页不走页面循环，没有单独设过 palette，
+            # 否则会透出系统浅色背景（整片白）。
+            pal = page_widget.palette()
+            pal.setColor(page_widget.backgroundRole(), QColor("#0B1018"))
+            page_widget.setPalette(pal)
+            page_widget.setAutoFillBackground(True)
+        except Exception:
+            pass
+        self._last_touch = 0.0
+        try:
             QScroller.grabGesture(self.viewport(), QScroller.ScrollerGestureType.TouchGesture)
         except Exception:
             pass
+        try:
+            # 【v9】滚动手感：关闭越界回弹（安卓上回弹拖拽最容易造成「滑一下就卡住」），
+            # 60fps + 更跟手的减速度，并允许点击穿透（否则点卡片会被手势吞掉）。
+            sc = QScroller.scroller(self.viewport())
+            if sc is not None:
+                props = QScrollerProperties()
+                props.setScrollMetric(
+                    QScrollerProperties.ScrollMetric.OvershootDragResistanceFactor, 0.0)
+                props.setScrollMetric(
+                    QScrollerProperties.ScrollMetric.OvershootScrollDistanceFactor, 0.0)
+                props.setScrollMetric(
+                    QScrollerProperties.ScrollMetric.OvershootScrollTime, 0.0)
+                props.setScrollMetric(
+                    QScrollerProperties.ScrollMetric.DecelerationFactor, 0.35)
+                props.setScrollMetric(
+                    QScrollerProperties.ScrollMetric.FrameRate,
+                    QScrollerProperties.FrameRates.Fps60)
+                props.setScrollMetric(
+                    QScrollerProperties.ScrollMetric.DragStartDistance, 0.001)
+                props.setScrollMetric(
+                    QScrollerProperties.ScrollMetric.MaximumClickThroughVelocity, 0.0)
+                sc.setScrollerProperties(props)
+        except Exception:
+            pass
+        # 【v9】记录用户最后一次触摸/滚轮时间：正在滑动时严禁重建任何控件，
+        # 否则内容高度突变会让 QScroller 的惯性滚动卡死（滑不动）甚至崩溃。
+        try:
+            self.viewport().installEventFilter(self)
+            self.installEventFilter(self)
+        except Exception:
+            pass
+
+    def eventFilter(self, obj, event):
+        try:
+            t = event.type()
+            # 只认「用户真实操作」：触摸 / 滚轮 / 鼠标按键。
+            # 不能把 Scroll / MouseMove 算进来 —— 布局过程自身也会产生这些事件，
+            # 会把页面永久判定成「忙」，导致重排和卡片永远不执行。
+            if t in (QEvent.Type.TouchBegin, QEvent.Type.TouchUpdate,
+                     QEvent.Type.TouchEnd, QEvent.Type.Wheel,
+                     QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease):
+                self._last_touch = _now()
+        except Exception:
+            pass
+        return False
+
+    def is_busy(self, quiet=2.0):
+        """用户是否正在（刚）操作这个页面。"""
+        try:
+            return (_now() - self._last_touch) < quiet
+        except Exception:
+            return False
 
     def reflow(self):
         """兼容旧调用：v8 起布局自适应，无需手工重算高度。"""
@@ -462,19 +580,61 @@ class MobileCardTable(QWidget):
             rows = self._src.rowCount()
             ncol = self._src.columnCount()
             head = self._src.item(0, 0).text() if (rows and ncol) else ""
+            mid = self._src.item(rows // 2, 0).text() if (rows and ncol) else ""
             tail = self._src.item(rows - 1, 0).text() if (rows and ncol) else ""
-            return (rows, ncol, head, tail, self._limit)
+            return (rows, ncol, head, mid, tail, self._limit)
         except Exception:
             return None
 
+    def _owner_scroll(self):
+        p = self.parentWidget()
+        while p is not None:
+            if isinstance(p, QScrollArea):
+                return p
+            p = p.parentWidget()
+        return None
+
     def sync(self, force=False):
-        """从源表格重读数据重建卡片（数据刷新后调用）。"""
+        """从源表格重读数据重建卡片（数据刷新后调用）。
+
+        【v9】重建期间冻结重绘，并在重建后把滚动位置复位，
+        避免「滑到一半内容被换掉 → 视口跳回顶部 / 惯性滚动卡死」。
+        """
         sig = self._fingerprint()
         if sig is None:
             return
         if not force and sig == self._sig:
             return
         self._sig = sig
+        sa = self._owner_scroll()
+        pos = None
+        try:
+            if sa is not None:
+                pos = sa.verticalScrollBar().value()
+        except Exception:
+            pos = None
+        self.setUpdatesEnabled(False)
+        try:
+            self._rebuild()
+        except Exception as exc:
+            print(f"[mobile] card rebuild: {exc}", flush=True)
+        finally:
+            try:
+                self.setUpdatesEnabled(True)
+            except Exception:
+                pass
+        if sa is not None and pos is not None:
+            QTimer.singleShot(0, lambda v=pos, w=sa: self._restore_scroll(w, v))
+
+    @staticmethod
+    def _restore_scroll(sa, value):
+        try:
+            bar = sa.verticalScrollBar()
+            bar.setValue(min(value, bar.maximum()))
+        except Exception:
+            pass
+
+    def _rebuild(self):
         while self._root.count():
             it = self._root.takeAt(0)
             w = it.widget()
@@ -512,49 +672,47 @@ class MobileCardTable(QWidget):
         self._limit += self.PAGE
         self.sync(force=True)
 
-    def _card_html(self, row, headers):
-        vals = []
-        for c in range(len(headers)):
-            txt, color = _cell_text(self._src, row, c)
-            vals.append((txt, color))
+    def _card_texts(self, row, headers):
+        """整张卡片拆成「标题 + 正文明细」两段纯文本。
 
-        title_bits = [t for t, _c in vals if t][:2]
+        【v9】不再用富文本 QLabel：每个富文本标签内部都是一个 QTextDocument，
+        折行布局在手机上极慢（滑动掉帧、偶发卡死），纯文本标签开销只有几分之一。
+        """
+        vals = [_cell_text_fast(self._src, row, c) for c in range(len(headers))]
+        title_bits = [t for t in vals if t][:2]
         title = " · ".join(title_bits) if title_bits else f"第 {row + 1} 条"
-        parts = [
-            f'<div style="font-size:15px;font-weight:800;color:#F8FAFC;">{_esc(title)}</div>'
-        ]
-        for c, (txt, color) in enumerate(vals):
+        lines = []
+        for c, txt in enumerate(vals):
             if not txt:
                 continue
-            parts.append(
-                '<div style="margin-top:5px;">'
-                f'<span style="color:#7C8CA3;font-size:12px;">{_esc(headers[c])}：</span>'
-                f'<span style="color:{color};font-size:13px;font-weight:600;">{_esc(txt)}</span>'
-                '</div>'
-            )
-        parts.append(
-            '<div style="margin-top:9px;color:#38BDF8;font-size:12px;font-weight:700;">'
-            '点击查看详情 / 穿透 &gt;</div>'
-        )
-        return "".join(parts)
+            lines.append(f"{headers[c]}：{txt}")
+        lines.append("点击查看详情 / 穿透")
+        return title, "\n".join(lines)
 
     def _make_card(self, row, headers):
         card = QFrame()
         card.setObjectName("MCard")
         cv = QVBoxLayout(card)
         cv.setContentsMargins(14, 12, 14, 12)
-        cv.setSpacing(0)
+        cv.setSpacing(6)
 
-        body = QLabel()
-        body.setTextFormat(Qt.TextFormat.RichText)
-        body.setWordWrap(True)
-        body.setText(self._card_html(row, headers))
-        body.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        try:
-            body.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        except Exception:
-            pass
-        cv.addWidget(body)
+        title, body = self._card_texts(row, headers)
+        tl = QLabel(title)
+        tl.setTextFormat(Qt.TextFormat.PlainText)
+        tl.setWordWrap(True)
+        tl.setStyleSheet("color:#F8FAFC;font-size:15px;font-weight:800;")
+        tl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        bl = QLabel(body)
+        bl.setTextFormat(Qt.TextFormat.PlainText)
+        bl.setWordWrap(True)
+        bl.setStyleSheet("color:#CBD5E1;font-size:13px;")
+        bl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        for lab in (tl, bl):
+            try:
+                lab.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            except Exception:
+                pass
+            cv.addWidget(lab)
 
         card.setCursor(Qt.CursorShape.PointingHandCursor)
         card.mousePressEvent = lambda ev, r=row: self._open_detail(r)
@@ -597,6 +755,7 @@ class MobileRelayout:
             cls._splitters(root)
             if pills:
                 cls._tabs_to_pills(root)
+            cls.release_inner_scrollers(root)
             if mirror_tables:
                 cls.mirror_tables(root)
             cls._shrink_minwidth(root, avail)
@@ -933,13 +1092,13 @@ class MobileRelayout:
         existing = {}
         for m in root.findChildren(MobileCardTable):
             try:
-                existing[id(m._src)] = m
+                existing[_ptr(m._src)] = m
             except Exception:
                 pass
         tables = root.findChildren(QTableWidget)
         for tbl in tables:
             try:
-                mirror = existing.get(id(tbl))
+                mirror = existing.get(_ptr(tbl))
                 if mirror is not None:
                     try:
                         mirror.sync()
@@ -990,6 +1149,54 @@ class MobileRelayout:
                 tbl.hide()  # 真实表格保留在后台供业务逻辑读写
             except Exception as exc:
                 print(f"[mobile] mirror: {exc}", flush=True)
+
+    @classmethod
+    def release_inner_scrollers(cls, root):
+        """【v9】把页面内部滚动控件的手势交还给页面容器。
+
+        页面里的 QTextEdit / 内嵌 QScrollArea 一旦 grabGesture，触摸落在它上面时
+        事件就被它吃掉 → 外层页面「滑不动」。这里统一解除手势：
+        文本框内容按文档高度展开、关掉内部滚动条，整页只有一层纵向滚动。
+        """
+        try:
+            targets = root.findChildren(QAbstractScrollArea)
+        except Exception:
+            return
+        for w in targets:
+            if isinstance(w, MobilePageScrollArea):
+                continue
+            if not isinstance(w, (QTextEdit, QPlainTextEdit, QScrollArea)):
+                continue
+            try:
+                if w.isHidden():
+                    continue
+            except Exception:
+                continue
+            try:
+                vp = w.viewport()
+            except Exception:
+                vp = None
+            for tgt in (vp, w):
+                if tgt is None:
+                    continue
+                try:
+                    if QScroller.hasScroller(tgt):
+                        QScroller.ungrabGesture(tgt)
+                except Exception:
+                    pass
+            if isinstance(w, (QTextEdit, QPlainTextEdit)):
+                try:
+                    doc = w.document()
+                    doc.setTextWidth(max(220, w.viewport().width() or 340))
+                    dh = int(doc.size().height()) + 14
+                    if dh > 0:
+                        dh = min(dh, 2600)
+                        w.setMinimumHeight(dh)
+                        w.setMaximumHeight(dh)
+                    w.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+                    w.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+                except Exception:
+                    pass
 
     @classmethod
     def sync_cards(cls, root):
@@ -16544,6 +16751,8 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
                     continue
                 if not int(inner.property("_lq_pass") or 0):
                     continue
+                if pg.is_busy(2.0):
+                    continue
                 try:
                     MobileRelayout.mirror_tables(inner)
                     MobileRelayout.sync_cards(inner)
@@ -16948,7 +17157,7 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         # 当前页卡片轻量同步：只比对指纹（行数/列数/首尾单元格），
         # 数据真的变了才重建卡片；不做任何结构重排，开销可忽略。
         self._mobile_sync = QTimer(self)
-        self._mobile_sync.setInterval(2000)
+        self._mobile_sync.setInterval(4000)
         self._mobile_sync.timeout.connect(self._mobile_sync_tick)
         self._mobile_sync.start()
 
@@ -16961,22 +17170,30 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
             cur = self.stack.currentWidget()
             if not isinstance(cur, MobilePageScrollArea):
                 return
+            # 【v9】用户正在滑动 / 刚点过：一律不碰布局，避免内容高度突变卡死惯性滚动
+            if cur.is_busy(2.5):
+                return
             inner = cur.widget()
             if inner is None:
                 return
-            MobileRelayout._tabs_to_pills(inner)
+            MobileRelayout.release_inner_scrollers(inner)
             MobileRelayout.mirror_tables(inner)
             MobileRelayout.sync_cards(inner)
+            self._refresh_overview()
         except Exception:
             pass
 
-    def _ensure_mobile_page(self, wrapper):
+    def _ensure_mobile_page(self, wrapper, _retry=True):
         """首次进入某页时才做重排 + 装卡片镜像（最多两遍，幂等，绝不反复重建）。"""
         if not IS_MOBILE or not isinstance(wrapper, MobilePageScrollArea):
             return
         try:
             inner = wrapper.widget()
             if inner is None or inner.property("_lq_native"):
+                return
+            # 【v9】用户正在操作时推迟，避免滑动途中被重排打断
+            if _retry and wrapper.is_busy(1.0):
+                QTimer.singleShot(1200, lambda w=wrapper: self._ensure_mobile_page(w, False))
                 return
             passes = int(inner.property("_lq_pass") or 0)
             if passes >= 2:
@@ -16993,26 +17210,49 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         page = QWidget()
         page.setObjectName("ModulePage")
         page.setProperty("_lq_native", True)
+        # 必须自带作用域样式：模块页不走页面循环，桌面 QSS 会把它染成浅色（整片白）
+        page.setStyleSheet("QWidget#ModulePage{background:#0B1018;}")
         lay = QVBoxLayout(page)
         lay.setContentsMargins(12, 12, 12, 24)
         lay.setSpacing(10)
 
-        n = len([p for p in self.PAGE_REGISTRY if p[5] == cat])
-        head = QLabel(f"{_clean_text(cat_name)} · 共 {n} 个功能")
-        head.setObjectName("ModuleHead")
-        head.setStyleSheet(
-            f"color:{color};font-size:17px;font-weight:900;padding:2px 2px 4px 2px;")
-        head.setWordWrap(True)
-        lay.addWidget(head)
+        entries = [p for p in self.PAGE_REGISTRY if p[5] == cat]
 
-        for attr, ic, title, subtitle, pg_color, _c in self.PAGE_REGISTRY:
-            if _c != cat:
-                continue
-            lay.addWidget(self._make_entry_row(attr, ic, title, subtitle, pg_color))
+        hero = QFrame()
+        hero.setObjectName("ModuleHero")
+        hero.setStyleSheet(
+            "QFrame#ModuleHero{background:#101826;border:1px solid #1E2A3A;"
+            f"border-left:4px solid {color};border-radius:16px;}}")
+        hv = QVBoxLayout(hero)
+        hv.setContentsMargins(16, 14, 16, 14)
+        hv.setSpacing(6)
+        ht = QLabel(_clean_text(cat_name))
+        ht.setStyleSheet(f"color:{color};font-size:20px;font-weight:900;")
+        ht.setWordWrap(True)
+        hd = QLabel(self.MODULE_DESC.get(cat, ""))
+        hd.setStyleSheet("color:#8FA1B8;font-size:12px;")
+        hd.setWordWrap(True)
+        hc = QLabel(f"共 {len(entries)} 个功能页面")
+        hc.setStyleSheet("color:#64748B;font-size:12px;font-weight:700;")
+        hv.addWidget(ht)
+        hv.addWidget(hd)
+        hv.addWidget(hc)
+        lay.addWidget(hero)
+
+        for i, (attr, ic, title, subtitle, pg_color, _c) in enumerate(entries, 1):
+            lay.addWidget(self._make_entry_row(attr, ic, title, subtitle, pg_color, index=i))
         lay.addStretch()
         return page
 
-    def _make_entry_row(self, attr, icon, title, subtitle, color):
+    MODULE_DESC = {
+        "数据": "原始开奖数据同步、筛选与号码池统计",
+        "分析": "多维指标、空间盘面与分区推荐引擎",
+        "策略": "追号对冲、反操纵埋伏等下注模型",
+        "回测": "全量算法回测、月历排行与盈亏复盘",
+        "实战": "实盘下注、核对与逐期确认看板",
+    }
+
+    def _make_entry_row(self, attr, icon, title, subtitle, color, index=None):
         """手机端统一功能入口大卡片：纯平、占满屏宽、整卡可点、文字完整不省略。"""
         card = QFrame()
         card.setObjectName("EntryRow")
@@ -17022,16 +17262,16 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         )
         card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         cl = QHBoxLayout(card)
-        cl.setContentsMargins(14, 14, 12, 14)
+        cl.setContentsMargins(14, 14, 10, 14)
         cl.setSpacing(12)
 
         clean_title = _clean_text(title)
-        badge = QLabel(clean_title[:2])
+        badge = QLabel(f"{index:02d}" if index else clean_title[:2])
         badge.setFixedSize(44, 44)
         badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         badge.setStyleSheet(
             f"background:#0E1622;border:1px solid {color};border-radius:12px;"
-            f"color:{color};font-size:14px;font-weight:900;")
+            f"color:{color};font-size:15px;font-weight:900;")
         cl.addWidget(badge, 0, Qt.AlignmentFlag.AlignTop)
 
         tb = QVBoxLayout()
@@ -17041,15 +17281,109 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         t.setStyleSheet("color:#F8FAFC;font-size:16px;font-weight:800;")
         t.setWordWrap(True)
         tb.addWidget(t)
-        s = QLabel(_clean_text(subtitle))
-        s.setStyleSheet("color:#8FA1B8;font-size:12px;")
-        s.setWordWrap(True)
-        tb.addWidget(s)
+        sub = QLabel(_clean_text(subtitle))
+        sub.setStyleSheet("color:#8FA1B8;font-size:12px;")
+        sub.setWordWrap(True)
+        tb.addWidget(sub)
         cl.addLayout(tb, 1)
+
+        arrow = QLabel(">")
+        arrow.setStyleSheet("color:#334155;font-size:18px;font-weight:900;")
+        cl.addWidget(arrow, 0, Qt.AlignmentFlag.AlignVCenter)
 
         card.setCursor(Qt.CursorShape.PointingHandCursor)
         card.mousePressEvent = lambda ev, a=attr: self._safe_mobile_tab(a)
         return card
+
+    def _make_section_head(self, name, color, count):
+        """模块小标题：色条 + 名称 + 功能数。"""
+        w = QWidget()
+        h = QHBoxLayout(w)
+        h.setContentsMargins(2, 12, 2, 2)
+        h.setSpacing(8)
+        bar = QLabel()
+        bar.setFixedSize(4, 18)
+        bar.setStyleSheet(f"background:{color};border-radius:2px;")
+        t = QLabel(_clean_text(name))
+        t.setStyleSheet(f"color:{color};font-size:17px;font-weight:900;")
+        t.setWordWrap(True)
+        c = QLabel(f"{count} 项")
+        c.setStyleSheet("color:#64748B;font-size:12px;font-weight:700;")
+        h.addWidget(bar, 0, Qt.AlignmentFlag.AlignVCenter)
+        h.addWidget(t, 1)
+        h.addWidget(c, 0, Qt.AlignmentFlag.AlignVCenter)
+        return w
+
+    def _make_overview_card(self):
+        """首页顶部数据概览大卡。"""
+        card = QFrame()
+        card.setObjectName("OverviewCard")
+        card.setStyleSheet(
+            "QFrame#OverviewCard{background:#101826;border:1px solid #1E2A3A;"
+            "border-radius:16px;}")
+        v = QVBoxLayout(card)
+        v.setContentsMargins(16, 14, 16, 14)
+        v.setSpacing(10)
+
+        t = QLabel("六合量化分析系统")
+        t.setStyleSheet("color:#38BDF8;font-size:18px;font-weight:900;")
+        t.setWordWrap(True)
+        sub = QLabel("数据 · 分析 · 策略 · 回测 · 实战")
+        sub.setStyleSheet("color:#7C8CA3;font-size:12px;")
+        sub.setWordWrap(True)
+        v.addWidget(t)
+        v.addWidget(sub)
+
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self._overview_labels = {}
+        for key, label in (("periods", "数据期数"), ("latest", "最新期号"),
+                           ("pages", "功能页面")):
+            box = QFrame()
+            box.setObjectName("OverviewBox")
+            box.setStyleSheet(
+                "QFrame#OverviewBox{background:#0B1018;border:1px solid #1B2636;"
+                "border-radius:12px;}")
+            bv = QVBoxLayout(box)
+            bv.setContentsMargins(8, 9, 8, 9)
+            bv.setSpacing(3)
+            val = QLabel("—")
+            val.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            val.setStyleSheet("color:#F8FAFC;font-size:17px;font-weight:900;")
+            lab = QLabel(label)
+            lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lab.setStyleSheet("color:#7C8CA3;font-size:11px;")
+            bv.addWidget(val)
+            bv.addWidget(lab)
+            row.addWidget(box, 1)
+            self._overview_labels[key] = val
+        v.addLayout(row)
+        self._refresh_overview()
+        return card
+
+    def _refresh_overview(self):
+        """刷新首页概览数字（数据晚到时也能补上）。"""
+        try:
+            labels = getattr(self, "_overview_labels", None)
+            if not labels:
+                return
+            periods, latest = "—", "—"
+            df = getattr(self, "raw_full_df", None)
+            if df is not None:
+                try:
+                    n = len(df)
+                    if n:
+                        periods = str(n)
+                        latest = str(df.iloc[0]["期数"])
+                except Exception:
+                    pass
+            pages = str(len(self.PAGE_REGISTRY))
+            for key, val in (("periods", periods), ("latest", latest), ("pages", pages)):
+                lab = labels.get(key)
+                if lab is not None and lab.text() != val:
+                    lab.setText(val)
+        except Exception:
+            pass
 
     def _safe_mobile_tab(self, attr):
         """底部标签点击加保护：任何页面异常都不允许把 App 直接带崩。"""
@@ -17110,8 +17444,11 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         if not IS_MOBILE or not isinstance(wrapper, MobilePageScrollArea):
             return
         try:
+            if wrapper.is_busy(1.5):
+                return
             inner = wrapper.widget()
             if inner is not None:
+                MobileRelayout.release_inner_scrollers(inner)
                 MobileRelayout.mirror_tables(inner)
                 MobileRelayout.sync_cards(inner)
         except Exception:
@@ -17379,17 +17716,15 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         lay.setContentsMargins(12, 12, 12, 24)
         lay.setSpacing(10)
 
+        lay.addWidget(self._make_overview_card())
+
         for cat, _cat_icon, cat_name, cat_color in self.CATEGORY_META:
             entries = [p for p in self.PAGE_REGISTRY if p[5] == cat]
             if not entries:
                 continue
-            h = QLabel(f"{_clean_text(cat_name)} · {len(entries)}")
-            h.setStyleSheet(
-                f"color:{cat_color};font-size:17px;font-weight:900;padding:6px 2px 0 2px;")
-            h.setWordWrap(True)
-            lay.addWidget(h)
-            for attr, icon, title, subtitle, color, c in entries:
-                lay.addWidget(self._make_entry_row(attr, icon, title, subtitle, color))
+            lay.addWidget(self._make_section_head(cat_name, cat_color, len(entries)))
+            for i, (attr, icon, title, subtitle, color, c) in enumerate(entries, 1):
+                lay.addWidget(self._make_entry_row(attr, icon, title, subtitle, color, index=i))
         lay.addStretch()
         return page
 
