@@ -250,6 +250,314 @@ def _install_tap(widget, callback, threshold=12):
     widget.mouseReleaseEvent = release
 
 
+# ============================================================================
+# 【v11 手机端设计令牌】版式 / 配色 / 字体 / 卡片形式统一对齐参考图：
+#   深墨蓝底 + 单层圆角描边卡片 + 蓝色标题 + 蓝/绿实心按钮 + 图标化底栏。
+#   桌面端完全不受影响（这些常量只在 IS_MOBILE 分支里使用）。
+# ============================================================================
+M_BG = "#0A0E17"        # 页面底色
+M_CARD = "#0F1622"      # 卡片底
+M_CARD2 = "#131B29"     # 卡片内层 / 输入框 / 图标块
+M_LINE = "#1E2A3A"      # 卡片描边
+M_LINE2 = "#27344A"     # 输入框描边
+M_TXT = "#F1F5F9"       # 主文字
+M_TXT2 = "#9AA7B8"      # 次文字
+M_TXT3 = "#64748B"      # 弱文字
+M_BLUE = "#2E7BFF"      # 主按钮 / 选中态
+M_BLUE_T = "#4BA3FF"    # 标题蓝
+M_GREEN = "#1FA971"     # 次按钮 / 同步
+M_AMBER = "#F5A524"     # 强调（赔率 / 开奖信息）
+M_RED = "#E5484D"
+M_RADIUS = 16
+M_FONT = ("'Microsoft YaHei','PingFang SC','Noto Sans CJK SC',"
+          "'Source Han Sans SC','Segoe UI',sans-serif")
+
+
+def _mix(c1, c2, k):
+    """把 c2 以 k 的比例混进 c1，返回 #RRGGBB（用于图标块的淡色底）。"""
+    try:
+        a, b = QColor(c1), QColor(c2)
+        if not a.isValid() or not b.isValid():
+            return c1
+        r = int(a.red() + (b.red() - a.red()) * k)
+        g = int(a.green() + (b.green() - a.green()) * k)
+        bl = int(a.blue() + (b.blue() - a.blue()) * k)
+        return QColor(r, g, bl).name()
+    except Exception:
+        return c1
+
+
+# ---------------------------------------------------------------------------
+# 矢量图标：安卓字体没有 emoji 字形（显示成方框），全部用 QPainter 画线稿。
+# ---------------------------------------------------------------------------
+import math as _math
+from PySide6.QtCore import QRectF, QPointF
+from PySide6.QtGui import QPen, QPolygonF, QPainterPath
+
+
+def _ic_bolt(p, s, col):
+    pts = [(0.60, 0.04), (0.16, 0.56), (0.45, 0.56), (0.36, 0.96),
+           (0.84, 0.42), (0.55, 0.42), (0.66, 0.04)]
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(col)
+    p.drawPolygon(QPolygonF([QPointF(x * s, y * s) for x, y in pts]))
+
+
+def _ic_refresh(p, s, col):
+    m = s * 0.17
+    d = s - 2 * m
+    p.drawArc(QRectF(m, m, d, d), 60 * 16, -285 * 16)
+    a = _math.radians(60 - 285)
+    cx = cy = s / 2.0
+    rad = d / 2.0
+    ex, ey = cx + rad * _math.cos(a), cy - rad * _math.sin(a)
+    dx, dy = _math.sin(a), _math.cos(a)          # 顺时针切线方向
+    px, py = -dy, dx
+    for sign in (1, -1):
+        p.drawLine(QPointF(ex, ey),
+                   QPointF(ex - dx * s * 0.20 + px * sign * s * 0.15,
+                           ey - dy * s * 0.20 + py * sign * s * 0.15))
+
+
+def _ic_dots(p, s, col):
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(col)
+    for y in (0.20, 0.50, 0.80):
+        p.drawEllipse(QRectF(0.40 * s, (y - 0.09) * s, 0.20 * s, 0.18 * s))
+
+
+def _ic_dot(p, s, col):
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(col)
+    p.drawEllipse(QRectF(0.28 * s, 0.28 * s, 0.44 * s, 0.44 * s))
+
+
+def _ic_home(p, s, col):
+    path = QPainterPath()
+    path.moveTo(0.50 * s, 0.12 * s)
+    path.lineTo(0.08 * s, 0.50 * s)
+    path.lineTo(0.24 * s, 0.50 * s)
+    path.lineTo(0.24 * s, 0.86 * s)
+    path.lineTo(0.76 * s, 0.86 * s)
+    path.lineTo(0.76 * s, 0.50 * s)
+    path.lineTo(0.92 * s, 0.50 * s)
+    path.closeSubpath()
+    p.drawPath(path)
+
+
+def _ic_data(p, s, col):
+    p.drawRoundedRect(QRectF(0.10 * s, 0.16 * s, 0.80 * s, 0.68 * s), 0.10 * s, 0.10 * s)
+    p.drawLine(QPointF(0.10 * s, 0.40 * s), QPointF(0.90 * s, 0.40 * s))
+    p.drawLine(QPointF(0.10 * s, 0.62 * s), QPointF(0.90 * s, 0.62 * s))
+    p.drawLine(QPointF(0.40 * s, 0.16 * s), QPointF(0.40 * s, 0.84 * s))
+
+
+def _ic_chart(p, s, col):
+    p.drawLine(QPointF(0.12 * s, 0.86 * s), QPointF(0.88 * s, 0.86 * s))
+    path = QPainterPath()
+    path.moveTo(0.16 * s, 0.66 * s)
+    path.lineTo(0.38 * s, 0.42 * s)
+    path.lineTo(0.56 * s, 0.58 * s)
+    path.lineTo(0.84 * s, 0.20 * s)
+    p.drawPath(path)
+    p.drawLine(QPointF(0.84 * s, 0.20 * s), QPointF(0.66 * s, 0.20 * s))
+    p.drawLine(QPointF(0.84 * s, 0.20 * s), QPointF(0.84 * s, 0.38 * s))
+
+
+def _ic_diamond(p, s, col):
+    path = QPainterPath()
+    path.moveTo(0.50 * s, 0.10 * s)
+    path.lineTo(0.90 * s, 0.42 * s)
+    path.lineTo(0.50 * s, 0.90 * s)
+    path.lineTo(0.10 * s, 0.42 * s)
+    path.closeSubpath()
+    p.drawPath(path)
+    p.drawLine(QPointF(0.10 * s, 0.42 * s), QPointF(0.90 * s, 0.42 * s))
+
+
+def _ic_target(p, s, col):
+    p.drawEllipse(QRectF(0.08 * s, 0.08 * s, 0.84 * s, 0.84 * s))
+    p.drawEllipse(QRectF(0.30 * s, 0.30 * s, 0.40 * s, 0.40 * s))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(col)
+    p.drawEllipse(QRectF(0.43 * s, 0.43 * s, 0.14 * s, 0.14 * s))
+
+
+def _ic_calendar(p, s, col):
+    p.drawRoundedRect(QRectF(0.10 * s, 0.20 * s, 0.80 * s, 0.68 * s), 0.10 * s, 0.10 * s)
+    p.drawLine(QPointF(0.10 * s, 0.44 * s), QPointF(0.90 * s, 0.44 * s))
+    p.drawLine(QPointF(0.32 * s, 0.08 * s), QPointF(0.32 * s, 0.28 * s))
+    p.drawLine(QPointF(0.68 * s, 0.08 * s), QPointF(0.68 * s, 0.28 * s))
+
+
+def _ic_shield(p, s, col):
+    path = QPainterPath()
+    path.moveTo(0.50 * s, 0.08 * s)
+    path.lineTo(0.86 * s, 0.22 * s)
+    path.lineTo(0.86 * s, 0.50 * s)
+    path.cubicTo(0.86 * s, 0.74 * s, 0.68 * s, 0.88 * s, 0.50 * s, 0.94 * s)
+    path.cubicTo(0.32 * s, 0.88 * s, 0.14 * s, 0.74 * s, 0.14 * s, 0.50 * s)
+    path.lineTo(0.14 * s, 0.22 * s)
+    path.closeSubpath()
+    p.drawPath(path)
+
+
+def _ic_list(p, s, col):
+    pen = p.pen()
+    for y in (0.24, 0.50, 0.76):
+        p.setPen(pen)
+        p.drawLine(QPointF(0.36 * s, y * s), QPointF(0.90 * s, y * s))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(col)
+        p.drawEllipse(QRectF(0.10 * s, (y - 0.06) * s, 0.13 * s, 0.13 * s))
+    p.setPen(pen)
+
+
+def _ic_grid(p, s, col):
+    for r in range(2):
+        for c in range(2):
+            p.drawRoundedRect(
+                QRectF((0.10 + 0.44 * c) * s, (0.10 + 0.44 * r) * s,
+                       0.36 * s, 0.36 * s), 0.07 * s, 0.07 * s)
+
+
+def _ic_compass(p, s, col):
+    p.drawEllipse(QRectF(0.08 * s, 0.08 * s, 0.84 * s, 0.84 * s))
+    path = QPainterPath()
+    path.moveTo(0.70 * s, 0.30 * s)
+    path.lineTo(0.58 * s, 0.58 * s)
+    path.lineTo(0.30 * s, 0.70 * s)
+    path.lineTo(0.42 * s, 0.42 * s)
+    path.closeSubpath()
+    p.drawPath(path)
+
+
+def _ic_diag(p, s, col):
+    p.drawRoundedRect(QRectF(0.10 * s, 0.10 * s, 0.80 * s, 0.80 * s), 0.09 * s, 0.09 * s)
+    p.drawLine(QPointF(0.10 * s, 0.90 * s), QPointF(0.90 * s, 0.10 * s))
+
+
+def _ic_trend(p, s, col):
+    path = QPainterPath()
+    path.moveTo(0.10 * s, 0.80 * s)
+    path.lineTo(0.36 * s, 0.54 * s)
+    path.lineTo(0.54 * s, 0.68 * s)
+    path.lineTo(0.88 * s, 0.24 * s)
+    p.drawPath(path)
+    p.drawLine(QPointF(0.88 * s, 0.24 * s), QPointF(0.66 * s, 0.24 * s))
+    p.drawLine(QPointF(0.88 * s, 0.24 * s), QPointF(0.88 * s, 0.46 * s))
+
+
+def _ic_crown(p, s, col):
+    path = QPainterPath()
+    path.moveTo(0.08 * s, 0.78 * s)
+    path.lineTo(0.08 * s, 0.30 * s)
+    path.lineTo(0.30 * s, 0.52 * s)
+    path.lineTo(0.50 * s, 0.18 * s)
+    path.lineTo(0.70 * s, 0.52 * s)
+    path.lineTo(0.92 * s, 0.30 * s)
+    path.lineTo(0.92 * s, 0.78 * s)
+    path.closeSubpath()
+    p.drawPath(path)
+
+
+def _ic_cpu(p, s, col):
+    p.drawRoundedRect(QRectF(0.20 * s, 0.20 * s, 0.60 * s, 0.60 * s), 0.10 * s, 0.10 * s)
+    for t in (0.36, 0.50, 0.64):
+        p.drawLine(QPointF(t * s, 0.06 * s), QPointF(t * s, 0.20 * s))
+        p.drawLine(QPointF(t * s, 0.80 * s), QPointF(t * s, 0.94 * s))
+        p.drawLine(QPointF(0.06 * s, t * s), QPointF(0.20 * s, t * s))
+        p.drawLine(QPointF(0.80 * s, t * s), QPointF(0.94 * s, t * s))
+    p.drawEllipse(QRectF(0.41 * s, 0.41 * s, 0.18 * s, 0.18 * s))
+
+
+def _ic_coin(p, s, col):
+    p.drawEllipse(QRectF(0.08 * s, 0.08 * s, 0.84 * s, 0.84 * s))
+    p.drawLine(QPointF(0.50 * s, 0.24 * s), QPointF(0.50 * s, 0.76 * s))
+    p.drawLine(QPointF(0.33 * s, 0.36 * s), QPointF(0.67 * s, 0.36 * s))
+    p.drawLine(QPointF(0.33 * s, 0.52 * s), QPointF(0.67 * s, 0.52 * s))
+
+
+def _ic_chevron(p, s, col):
+    path = QPainterPath()
+    path.moveTo(0.34 * s, 0.16 * s)
+    path.lineTo(0.68 * s, 0.50 * s)
+    path.lineTo(0.34 * s, 0.84 * s)
+    p.drawPath(path)
+
+
+def _ic_check(p, s, col):
+    path = QPainterPath()
+    path.moveTo(0.14 * s, 0.52 * s)
+    path.lineTo(0.40 * s, 0.78 * s)
+    path.lineTo(0.86 * s, 0.24 * s)
+    p.drawPath(path)
+
+
+_ICON_DRAW = {
+    "bolt": _ic_bolt, "refresh": _ic_refresh, "dots": _ic_dots, "dot": _ic_dot,
+    "home": _ic_home, "data": _ic_data, "chart": _ic_chart, "diamond": _ic_diamond,
+    "target": _ic_target, "calendar": _ic_calendar, "shield": _ic_shield,
+    "list": _ic_list, "grid": _ic_grid, "compass": _ic_compass, "diag": _ic_diag,
+    "trend": _ic_trend, "crown": _ic_crown, "cpu": _ic_cpu, "coin": _ic_coin,
+    "chevron": _ic_chevron, "check": _ic_check,
+}
+
+
+class MobileIcon(QWidget):
+    """手机端矢量图标控件（颜色可随时切换，供选中态使用）。"""
+
+    def __init__(self, kind="dot", color=M_TXT, size=22, parent=None):
+        super().__init__(parent)
+        self._kind = kind
+        self._color = color
+        self._size = size
+        self.setFixedSize(size, size)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+
+    def set_kind(self, kind):
+        self._kind = kind
+        self.update()
+
+    def set_color(self, color):
+        self._color = color
+        self.update()
+
+    def paintEvent(self, event):
+        try:
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            s = float(self._size)
+            col = QColor(self._color)
+            pen = QPen(col)
+            pen.setWidthF(max(1.7, s * 0.085))
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            p.setPen(pen)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            fn = _ICON_DRAW.get(self._kind, _ic_dot)
+            fn(p, s, col)
+            p.end()
+        except Exception:
+            pass
+
+
+# 功能页 → 图标类型（替代 emoji，彻底规避安卓缺字形）
+PAGE_ICON_KIND = {
+    "tab_raw_data": "list", "tab_pool": "target", "tab_num_pool": "grid",
+    "tab_smart_rec": "diamond", "tab_four_zones": "compass",
+    "tab_dashboard": "grid", "tab_diag_zones": "diag", "tab_plan": "trend",
+    "tab_ambush": "crown", "tab_backtest": "cpu", "tab_monthly_bt": "calendar",
+    "tab_pnl": "coin", "tab_live": "shield",
+}
+
+# 底栏 / 模块 → 图标类型
+CAT_ICON_KIND = {
+    "__home__": "home", "数据": "data", "分析": "chart",
+    "策略": "diamond", "回测": "calendar", "实战": "shield",
+}
+
+
 def _cell_text_fast(table, row, col):
     """卡片正文用的快速读取：不取字体颜色（省掉每格一次 QBrush/QColor 构造）。"""
     txt = ""
@@ -402,17 +710,17 @@ class MobilePageScrollArea(QScrollArea):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setStyleSheet(
-            "QScrollArea{background:#0B1018;border:none;}"
-            "QScrollBar:vertical{width:0px;margin:0;background:transparent;}"
-            "QScrollBar::handle:vertical{background:transparent;}"
-            "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}"
+            ("QScrollArea{background:%s;border:none;}" % M_BG)
+            + "QScrollBar:vertical{width:0px;margin:0;background:transparent;}"
+            + "QScrollBar::handle:vertical{background:transparent;}"
+            + "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}"
         )
         try:
             # 【关键】必须带选择器：无选择器的样式表会被 Qt 继承给所有子控件，
             # 会把卡片边框/背景/字段样式全部覆盖成一片灰。
             vp = self.viewport()
             vp.setObjectName("lqPageViewport")
-            vp.setStyleSheet("QWidget#lqPageViewport{background:#0B1018;border:none;}")
+            vp.setStyleSheet("QWidget#lqPageViewport{background:%s;border:none;}" % M_BG)
         except Exception:
             pass
         self.setWidget(page_widget)
@@ -420,7 +728,7 @@ class MobilePageScrollArea(QScrollArea):
             # 页面自身也要深色底：模块二级页不走页面循环，没有单独设过 palette，
             # 否则会透出系统浅色背景（整片白）。
             pal = page_widget.palette()
-            pal.setColor(page_widget.backgroundRole(), QColor("#0B1018"))
+            pal.setColor(page_widget.backgroundRole(), QColor(M_BG))
             page_widget.setPalette(pal)
             page_widget.setAutoFillBackground(True)
         except Exception:
@@ -504,8 +812,8 @@ class MobileRowDetailDialog(QDialog):
         self._row = row
         self.setWindowTitle("详情 · 穿透")
         self.setStyleSheet(
-            "QDialog{background:#0B1018;}"
-            "QLabel{color:#E2E8F0;font-family:'Microsoft YaHei',sans-serif;}"
+            "QDialog{background:%s;}" % M_BG
+            + "QLabel{color:%s;font-family:%s;}" % (M_TXT, M_FONT)
         )
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 10, 12, 10)
@@ -513,7 +821,7 @@ class MobileRowDetailDialog(QDialog):
 
         head = QHBoxLayout()
         title = QLabel(f"第 {row + 1} 条记录 · 全部字段")
-        title.setStyleSheet("color:#38BDF8;font-size:16px;font-weight:900;")
+        title.setStyleSheet("color:%s;font-size:17px;font-weight:900;" % M_BLUE_T)
         title.setWordWrap(True)
         head.addWidget(title, 1)
         close = QPushButton("关闭")
@@ -524,7 +832,7 @@ class MobileRowDetailDialog(QDialog):
         lay.addLayout(head)
 
         tip = QLabel("点击下方任意字段，即可触发该字段的穿透分析")
-        tip.setStyleSheet("color:#7C8CA3;font-size:12px;")
+        tip.setStyleSheet("color:%s;font-size:12px;" % M_TXT2)
         tip.setWordWrap(True)
         lay.addWidget(tip)
 
@@ -532,17 +840,17 @@ class MobileRowDetailDialog(QDialog):
         holder.setWidgetResizable(True)
         holder.setFrameShape(QFrame.Shape.NoFrame)
         holder.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        holder.setStyleSheet("QScrollArea{background:#0B1018;border:none;}"
-                             "QScrollBar:vertical{width:0px;}")
+        holder.setStyleSheet("QScrollArea{background:%s;border:none;}" % M_BG
+                             + "QScrollBar:vertical{width:0px;}")
         try:
             vp = holder.viewport()
             vp.setObjectName("lqDetailViewport")
-            vp.setStyleSheet("QWidget#lqDetailViewport{background:#0B1018;border:none;}")
+            vp.setStyleSheet("QWidget#lqDetailViewport{background:%s;border:none;}" % M_BG)
         except Exception:
             pass
         inner = QWidget()
         inner.setObjectName("lqDetailInner")
-        inner.setStyleSheet("QWidget#lqDetailInner{background:#0B1018;}")
+        inner.setStyleSheet("QWidget#lqDetailInner{background:%s;}" % M_BG)
         il = QVBoxLayout(inner)
         il.setContentsMargins(0, 0, 0, 0)
         il.setSpacing(8)
@@ -564,18 +872,18 @@ class MobileRowDetailDialog(QDialog):
         row = QFrame()
         row.setObjectName("detail_field")
         row.setStyleSheet(
-            "QFrame#detail_field{background:#121A26;border:1px solid #1E2A3A;"
-            "border-radius:12px;}"
+            "QFrame#detail_field{background:%s;border:1px solid %s;"
+            "border-radius:14px;}" % (M_CARD, M_LINE)
         )
         v = QVBoxLayout(row)
-        v.setContentsMargins(12, 9, 12, 9)
+        v.setContentsMargins(14, 10, 14, 10)
         v.setSpacing(3)
         h = QLabel(header)
-        h.setStyleSheet("color:#7C8CA3;font-size:12px;")
+        h.setStyleSheet("color:%s;font-size:12px;" % M_TXT2)
         h.setWordWrap(True)
         v.addWidget(h)
         val = QLabel(value)
-        val.setStyleSheet(f"color:{color};font-size:14px;font-weight:700;")
+        val.setStyleSheet(f"color:{color};font-size:15px;font-weight:700;")
         val.setWordWrap(True)
         v.addWidget(val)
         row.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -700,7 +1008,7 @@ class MobileCardTable(QWidget):
             return
         if rows <= 0:
             empty = QLabel("（暂无数据，可点右上角「同步」或「导入」）")
-            empty.setStyleSheet("color:#7C8CA3;font-size:13px;padding:16px 6px;")
+            empty.setStyleSheet("color:%s;font-size:13px;padding:16px 6px;" % M_TXT2)
             empty.setWordWrap(True)
             self._root.addWidget(empty)
             return
@@ -745,19 +1053,19 @@ class MobileCardTable(QWidget):
         card = QFrame()
         card.setObjectName("MCard")
         cv = QVBoxLayout(card)
-        cv.setContentsMargins(14, 12, 14, 12)
+        cv.setContentsMargins(16, 14, 16, 14)
         cv.setSpacing(6)
 
         title, body = self._card_texts(row, headers)
         tl = QLabel(title)
         tl.setTextFormat(Qt.TextFormat.PlainText)
         tl.setWordWrap(True)
-        tl.setStyleSheet("color:#F8FAFC;font-size:15px;font-weight:800;")
+        tl.setStyleSheet("color:%s;font-size:16px;font-weight:800;" % M_TXT)
         tl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         bl = QLabel(body)
         bl.setTextFormat(Qt.TextFormat.PlainText)
         bl.setWordWrap(True)
-        bl.setStyleSheet("color:#CBD5E1;font-size:13px;")
+        bl.setStyleSheet("color:%s;font-size:13px;" % M_TXT2)
         bl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         for lab in (tl, bl):
             try:
@@ -1090,15 +1398,28 @@ class MobileRelayout:
                     continue
                 holder = QWidget()
                 holder.setObjectName("PillBar")
-                fl = FlowLayout(holder, 0, 6, 6)
+                names = [_clean_text(tw.tabText(i)) or f"页{i + 1}"
+                         for i in range(tw.count())]
+                # 标签都很短且数量不多时，用「等宽分段控件」（参考图样式）；
+                # 否则退回折行胶囊，保证文字永不被截断。
+                seg = 0 < len(names) <= 5 and all(len(n) <= 8 for n in names)
+                if seg:
+                    fl = QHBoxLayout(holder)
+                    fl.setContentsMargins(4, 4, 4, 4)
+                    fl.setSpacing(4)
+                else:
+                    fl = FlowLayout(holder, 0, 6, 6)
                 btns = []
-                for i in range(tw.count()):
-                    b = QPushButton(_clean_text(tw.tabText(i)) or f"页{i + 1}")
+                for i, nm in enumerate(names):
+                    b = QPushButton(nm)
                     b.setObjectName("pill")
                     b.setCheckable(True)
                     b.setCursor(Qt.CursorShape.PointingHandCursor)
                     b.clicked.connect(
                         lambda checked=False, k=i, t=tw: t.setCurrentIndex(k))
+                    if seg:
+                        b.setSizePolicy(QSizePolicy.Policy.Expanding,
+                                        QSizePolicy.Policy.Fixed)
                     fl.addWidget(b)
                     btns.append(b)
 
@@ -15893,6 +16214,16 @@ class Lotto7x7ClusterSystem(QMainWindow):
         if not getattr(self, "_sync_anim_on", False):
             return
         self._sync_anim_tick = getattr(self, "_sync_anim_tick", 0) + 1
+        if IS_MOBILE:
+            # 手机端同步按钮是「纯图标圆钮」：不写文字（安卓缺 emoji 字形），
+            # 也不写无选择器样式表（会被子控件继承）。只做图标呼吸变色。
+            try:
+                ic = getattr(self, "_sync_icon", None)
+                if ic is not None:
+                    ic.set_color(M_AMBER if (self._sync_anim_tick // 4) % 2 else "#FFFFFF")
+            except Exception:
+                pass
+            return
         # 沙漏滴漏与转圈交替，均只替换前缀图标，"联网同步"四字固定不动
         frames = ["⏳", "⌛", "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
         t = self._sync_anim_tick
@@ -15912,6 +16243,11 @@ class Lotto7x7ClusterSystem(QMainWindow):
             pass
         try:
             self.btn_sync.setEnabled(True)
+            if IS_MOBILE:
+                ic = getattr(self, "_sync_icon", None)
+                if ic is not None:
+                    ic.set_color("#FFFFFF")
+                return
             self.btn_sync.setText("🔄 联网同步")
             self.btn_sync.setStyleSheet("")
         except Exception:
@@ -16476,6 +16812,11 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         """同一份数据同时写入两版数据属性，保证各模块共用。"""
         self.raw_full_df = df
         self.raw_df = df
+        try:
+            # 手机首页概览卡的数据期数 / 最新期号随数据同步刷新
+            self._refresh_overview()
+        except Exception:
+            pass
 
     def refresh_latest_draw_banner(self):
         """顶栏「区域1」：显示最近一期的开奖日期、期号、平码(含生肖)、特码(含生肖)。"""
@@ -16491,7 +16832,10 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         if df is None or getattr(df, "empty", True):
             lbl.setText("📡 最近开奖：等待数据同步…")
             lbl.setToolTip("")
-            lbl.setStyleSheet("color:#64748B;font-size:12px;padding:3px 12px;background:#131C2A;border:1px solid #2A364A;border-radius:6px;")
+            lbl.setStyleSheet(
+                "color:%s;font-size:12px;padding:10px 12px;background:%s;"
+                "border:1px solid %s;border-radius:14px;"
+                % (M_TXT2, M_CARD, M_LINE))
             return
         try:
             r = df.iloc[0]  # get_records 按期数倒序，首行为最新一期
@@ -17039,41 +17383,50 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        # ---------- 顶栏第一行：品牌标识 + 开奖摘要（点击展开全文）----------
+        # ---------- 顶栏：品牌行（图标+标题+副标题+同步圆钮+菜单）----------
         top = QFrame()
         top.setObjectName("MobileTop")
         tv = QVBoxLayout(top)
-        tv.setContentsMargins(12, 8, 12, 8)
-        tv.setSpacing(6)
+        tv.setContentsMargins(14, 10, 12, 8)
+        tv.setSpacing(8)
 
         brand_row = QHBoxLayout()
-        logo = QLabel("LQ")
-        logo.setObjectName("MobileLogo")
-        logo.setFixedSize(28, 28)
-        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        brand_row.addWidget(logo)
-        name_box = QVBoxLayout()
-        name_box.setSpacing(0)
+        brand_row.setSpacing(6)
+        logo = MobileIcon("bolt", M_AMBER, 20)
+        brand_row.addWidget(logo, 0, Qt.AlignmentFlag.AlignVCenter)
         brand = QLabel("LottoQuant")
         brand.setObjectName("UniBrand")
+        brand_row.addWidget(brand, 0, Qt.AlignmentFlag.AlignVCenter)
         sub = QLabel("每日 21:32~21:45 自动同步")
         sub.setObjectName("UniSubBrand")
-        name_box.addWidget(brand)
-        name_box.addWidget(sub)
-        brand_row.addLayout(name_box, 1)
+        sub.setWordWrap(True)
+        brand_row.addWidget(sub, 1, Qt.AlignmentFlag.AlignVCenter)
 
-        self.lbl_status = QLabel("● 系统就绪")
-        self.lbl_status.setObjectName("UniStatus")
-        self.lbl_status.setWordWrap(True)
-
-        self.btn_sync = QPushButton("同步")
+        # 同步：绿色圆形图标钮（文字改由图标承担，避免安卓缺字形）
+        self.btn_sync = QPushButton()
         self.btn_sync.setObjectName("mobile_sync")
-        self.btn_sync.setFixedSize(40, 40)
+        self.btn_sync.setFixedSize(38, 38)
         self.btn_sync.setToolTip("联网同步开奖数据")
         self.btn_sync.clicked.connect(self.trigger_network_sync)
-        brand_row.addWidget(self.btn_sync)
+        self._sync_icon = MobileIcon("refresh", "#FFFFFF", 18)
+        _sync_lay = QHBoxLayout(self.btn_sync)
+        _sync_lay.setContentsMargins(0, 0, 0, 0)
+        _sync_lay.addWidget(self._sync_icon, 0, Qt.AlignmentFlag.AlignCenter)
+        brand_row.addWidget(self.btn_sync, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.btn_menu = QPushButton()
+        self.btn_menu.setObjectName("mobile_menu")
+        self.btn_menu.setFixedSize(32, 32)
+        self.btn_menu.setToolTip("更多")
+        _menu_icon = MobileIcon("dots", M_TXT2, 18)
+        _menu_lay = QHBoxLayout(self.btn_menu)
+        _menu_lay.setContentsMargins(0, 0, 0, 0)
+        _menu_lay.addWidget(_menu_icon, 0, Qt.AlignmentFlag.AlignCenter)
+        self.btn_menu.clicked.connect(self._open_mobile_menu)
+        brand_row.addWidget(self.btn_menu, 0, Qt.AlignmentFlag.AlignVCenter)
         tv.addLayout(brand_row)
 
+        # ---------- 开奖信息卡（点击展开/收起全文，文字永不省略）----------
         self.lbl_latest_draw = QLabel("最近开奖：加载中…")
         self.lbl_latest_draw.setObjectName("UniLatestDraw")
         self.lbl_latest_draw.setWordWrap(True)
@@ -17083,46 +17436,47 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         self.lbl_latest_draw.installEventFilter(self)
         tv.addWidget(self.lbl_latest_draw)
 
-        # ---------- 顶栏第二行：彩种 / 玩法 / 赔率 / 导入 ----------
+        # ---------- 控件行：彩种 / 玩法 / 赔率 / 导入（参考图版式，默认展开）----------
         ctrl = QHBoxLayout()
-        ctrl.setSpacing(6)
+        ctrl.setSpacing(8)
         self.cb_source = QComboBox()
         self.cb_source.addItems(["澳门彩", "香港彩"])
         self.cb_source.setMinimumWidth(0)
         self.cb_source.setObjectName("MobileSource")
         self.cb_source.currentIndexChanged.connect(self.on_source_changed)
-        ctrl.addWidget(self.cb_source, 3)
+        ctrl.addWidget(self.cb_source, 1)
 
         play_lbl = QLabel("特码")
-        play_lbl.setObjectName("MobileCtrlLabel")
+        play_lbl.setObjectName("MobilePlayBox")
         play_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        ctrl.addWidget(play_lbl, 1)
+        ctrl.addWidget(play_lbl, 0)
 
-        odds_box = QHBoxLayout()
-        odds_box.setSpacing(2)
         odds_lbl = QLabel("1:")
         odds_lbl.setObjectName("MobileCtrlLabel")
-        odds_box.addWidget(odds_lbl)
+        ctrl.addWidget(odds_lbl, 0)
+
         self.edit_global_odds = QLineEdit(
             format_odds_int(LottoDatabase.get_config("global_odds", "47")))
         self.edit_global_odds.setValidator(QIntValidator(1, 99))
         self.edit_global_odds.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.edit_global_odds.setObjectName("UniOdds")
-        self.edit_global_odds.setFixedWidth(42)
+        self.edit_global_odds.setFixedWidth(54)
         self.edit_global_odds.editingFinished.connect(self.on_odds_changed)
-        odds_box.addWidget(self.edit_global_odds)
         self.edit_odds = self.edit_global_odds
-        ctrl.addLayout(odds_box, 2)
+        ctrl.addWidget(self.edit_global_odds, 0)
 
         self.btn_import = QPushButton("导入")
         self.btn_import.setObjectName("btn_secondary")
         self.btn_import.setMinimumWidth(0)
         self.btn_import.setToolTip("导入本地数据文件")
         self.btn_import.clicked.connect(self.import_file_or_db)
-        ctrl.addWidget(self.btn_import, 2)
+        ctrl.addWidget(self.btn_import, 0)
 
-        # 【v10】彩种/赔率/导入/状态 默认收起：首页原本被顶栏吃掉近一半屏幕。
-        # 点页面标题栏右侧「设置」按钮展开。
+        self.lbl_status = QLabel("● 系统就绪")
+        self.lbl_status.setObjectName("UniStatus")
+        self.lbl_status.setWordWrap(True)
+
+        # 彩种/赔率/导入/状态 可通过右上角菜单或页面标题栏「设置」收起
         self._top_ctrl_box = QWidget()
         self._top_ctrl_box.setObjectName("TopCtrlBox")
         _cw = QVBoxLayout(self._top_ctrl_box)
@@ -17130,22 +17484,24 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         _cw.setSpacing(6)
         _cw.addLayout(ctrl)
         _cw.addWidget(self.lbl_status)
-        self._top_ctrl_box.setVisible(False)
+        self._top_ctrl_box.setVisible(True)
         tv.addWidget(self._top_ctrl_box)
         outer.addWidget(top)
 
-        # ---------- 页面标题栏：当前页名 + 功能目录入口 ----------
+        # ---------- 页面标题栏：仅非首页显示（首页由顶栏 + 概览卡承担）----------
         page_bar = QFrame()
         page_bar.setObjectName("MobilePageBar")
+        self._page_bar = page_bar
         pb = QHBoxLayout(page_bar)
-        pb.setContentsMargins(14, 6, 10, 6)
+        pb.setContentsMargins(16, 8, 12, 4)
         pb.setSpacing(8)
         title_box = QVBoxLayout()
-        title_box.setSpacing(0)
+        title_box.setSpacing(1)
         self.lbl_page_title = QLabel("总览")
         self.lbl_page_title.setObjectName("MobilePageTitle")
         self.lbl_page_sub = QLabel("全部功能与核心指标")
         self.lbl_page_sub.setObjectName("MobilePageSub")
+        self.lbl_page_sub.setWordWrap(True)
         title_box.addWidget(self.lbl_page_title)
         title_box.addWidget(self.lbl_page_sub)
         pb.addLayout(title_box, 1)
@@ -17156,6 +17512,7 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         self.btn_top_toggle.setToolTip("展开/收起彩种、赔率、导入与状态")
         self.btn_top_toggle.clicked.connect(self._toggle_top_ctrl)
         pb.addWidget(self.btn_top_toggle, 0, Qt.AlignmentFlag.AlignVCenter)
+        page_bar.setVisible(False)
         outer.addWidget(page_bar)
 
         # ---------- 页面栈：全宽显示 ----------
@@ -17182,7 +17539,7 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
                 pass
             try:
                 pal = page.palette()
-                pal.setColor(page.backgroundRole(), QColor("#0B1018"))
+                pal.setColor(page.backgroundRole(), QColor(M_BG))
                 page.setPalette(pal)
                 page.setAutoFillBackground(True)
             except Exception:
@@ -17200,23 +17557,37 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
 
         nav = QFrame()
         nav.setObjectName("MobileBottomNav")
+        nav.setFixedHeight(72)
         nl = QHBoxLayout(nav)
-        nl.setContentsMargins(4, 4, 4, 4)
-        nl.setSpacing(2)
+        nl.setContentsMargins(6, 7, 6, 7)
+        nl.setSpacing(4)
 
         self.nav_buttons = {}
         self._mobile_nav_buttons = self.nav_buttons
-        # 固定 6 格：首页 + 5 大逻辑模块（数据/分析/策略/回测/实战）
-        nav_defs = [("__home__", "首页", "⌂")]
+        # 固定 6 格：首页 + 5 大逻辑模块（数据/分析/策略/回测/实战），图标 + 文字
+        nav_defs = [("__home__", "首页", CAT_ICON_KIND.get("__home__", "home"))]
         for cat, icon, cat_name, _color in self.CATEGORY_META:
-            nav_defs.append((f"__cat_{cat}__", self.CAT_SHORT.get(cat, cat_name[:2]), icon))
-        for key, label, glyph in nav_defs:
+            nav_defs.append((f"__cat_{cat}__", self.CAT_SHORT.get(cat, cat_name[:2]),
+                             CAT_ICON_KIND.get(cat, "dot")))
+        for key, label, kind in nav_defs:
             b = QPushButton()
             b.setObjectName("mobile_tab")
-            b.setText(f"{label}")
-            b.setToolTip(glyph + " " + label)
+            b.setToolTip(label)
             b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             b.setFixedHeight(58)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            bl = QVBoxLayout(b)
+            bl.setContentsMargins(0, 7, 0, 5)
+            bl.setSpacing(3)
+            ic = MobileIcon(kind, M_TXT3, 22)
+            lb = QLabel(label)
+            lb.setObjectName("mobile_tab_label")
+            lb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lb.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            bl.addWidget(ic, 0, Qt.AlignmentFlag.AlignHCenter)
+            bl.addWidget(lb, 0, Qt.AlignmentFlag.AlignHCenter)
+            b._lq_icon = ic
+            b._lq_label = lb
             b.clicked.connect(lambda checked=False, a=key: self._safe_mobile_tab(a))
             nl.addWidget(b)
             self.nav_buttons[key] = b
@@ -17253,6 +17624,43 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
             box.setVisible(not box.isVisible())
         except Exception:
             pass
+
+    def _open_mobile_menu(self):
+        """右上角「⋮」菜单：收起/展开设置栏、同步、导入、返回首页。"""
+        try:
+            from PySide6.QtWidgets import QMenu
+            menu = QMenu(self)
+            menu.setStyleSheet(
+                "QMenu{background:%s;border:1px solid %s;border-radius:12px;padding:6px;}"
+                "QMenu::item{color:%s;font-size:14px;padding:10px 18px;border-radius:8px;}"
+                "QMenu::item:selected{background:#1B2A44;color:#FFFFFF;}"
+                % (M_CARD, M_LINE, M_TXT)
+            )
+            box = getattr(self, "_top_ctrl_box", None)
+            shown = bool(box is not None and box.isVisible())
+            act_toggle = menu.addAction("收起设置栏" if shown else "展开设置栏")
+            act_sync = menu.addAction("联网同步开奖数据")
+            act_import = menu.addAction("导入本地数据")
+            act_home = menu.addAction("返回首页")
+            btn = getattr(self, "btn_menu", None)
+            if btn is None:
+                return
+            act = menu.exec(btn.mapToGlobal(QPoint(0, btn.height())))
+            if act is None:
+                return
+            if act is act_toggle:
+                self._toggle_top_ctrl()
+            elif act is act_sync:
+                self.trigger_network_sync()
+            elif act is act_import:
+                self.import_file_or_db()
+            elif act is act_home:
+                self.goto_home()
+        except Exception as exc:
+            try:
+                self.lbl_status.setText("● 菜单操作失败：" + str(exc)[:40])
+            except Exception:
+                pass
 
     def _mobile_sync_tick(self):
         if not IS_MOBILE:
@@ -17302,7 +17710,7 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         page.setObjectName("ModulePage")
         page.setProperty("_lq_native", True)
         # 必须自带作用域样式：模块页不走页面循环，桌面 QSS 会把它染成浅色（整片白）
-        page.setStyleSheet("QWidget#ModulePage{background:#0B1018;}")
+        page.setStyleSheet("QWidget#ModulePage{background:%s;}" % M_BG)
         lay = QVBoxLayout(page)
         lay.setContentsMargins(12, 12, 12, 24)
         lay.setSpacing(10)
@@ -17312,20 +17720,25 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         hero = QFrame()
         hero.setObjectName("ModuleHero")
         hero.setStyleSheet(
-            "QFrame#ModuleHero{background:#101826;border:1px solid #1E2A3A;"
-            f"border-left:4px solid {color};border-radius:16px;}}")
+            "QFrame#ModuleHero{background:%s;border:1px solid %s;border-radius:%dpx;}"
+            % (M_CARD, M_LINE, M_RADIUS))
         hv = QVBoxLayout(hero)
         hv.setContentsMargins(16, 14, 16, 14)
         hv.setSpacing(6)
+        hrow = QHBoxLayout()
+        hrow.setSpacing(8)
+        hrow.addWidget(MobileIcon(CAT_ICON_KIND.get(cat, "dot"), color, 20), 0,
+                       Qt.AlignmentFlag.AlignVCenter)
         ht = QLabel(_clean_text(cat_name))
-        ht.setStyleSheet(f"color:{color};font-size:20px;font-weight:900;")
+        ht.setStyleSheet("color:%s;font-size:19px;font-weight:900;" % color)
         ht.setWordWrap(True)
+        hrow.addWidget(ht, 1)
+        hv.addLayout(hrow)
         hd = QLabel(self.MODULE_DESC.get(cat, ""))
-        hd.setStyleSheet("color:#8FA1B8;font-size:12px;")
+        hd.setStyleSheet("color:%s;font-size:13px;" % M_TXT2)
         hd.setWordWrap(True)
         hc = QLabel(f"共 {len(entries)} 个功能页面")
-        hc.setStyleSheet("color:#64748B;font-size:12px;font-weight:700;")
-        hv.addWidget(ht)
+        hc.setStyleSheet("color:%s;font-size:12px;font-weight:700;" % M_TXT3)
         hv.addWidget(hd)
         hv.addWidget(hc)
         lay.addWidget(hero)
@@ -17344,106 +17757,119 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
     }
 
     def _make_entry_row(self, attr, icon, title, subtitle, color, index=None):
-        """手机端统一功能入口大卡片：纯平、占满屏宽、整卡可点、文字完整不省略。"""
+        """手机端功能入口卡片：单层圆角描边卡 + 淡色图标块 + 标题/副标题 + 箭头。
+
+        文字、字段全部原样显示，不做任何省略；整卡可点（按下不跳转，抬起才算点击）。
+        """
         card = QFrame()
         card.setObjectName("EntryRow")
         card.setStyleSheet(
-            "QFrame#EntryRow{background:#121A26;border:1px solid #1E2A3A;"
-            "border-left:4px solid " + color + ";border-radius:14px;}"
+            "QFrame#EntryRow{background:%s;border:1px solid %s;border-radius:%dpx;}"
+            % (M_CARD, M_LINE, M_RADIUS)
         )
         card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         cl = QHBoxLayout(card)
-        cl.setContentsMargins(14, 14, 10, 14)
+        cl.setContentsMargins(14, 14, 12, 14)
         cl.setSpacing(12)
 
         clean_title = _clean_text(title)
-        badge = QLabel(f"{index:02d}" if index else clean_title[:2])
-        badge.setFixedSize(44, 44)
-        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        badge.setStyleSheet(
-            f"background:#0E1622;border:1px solid {color};border-radius:12px;"
-            f"color:{color};font-size:15px;font-weight:900;")
-        cl.addWidget(badge, 0, Qt.AlignmentFlag.AlignTop)
+        tile = QFrame()
+        tile.setObjectName("EntryIconTile")
+        tile.setFixedSize(44, 44)
+        tile.setStyleSheet(
+            "QFrame#EntryIconTile{background:%s;border:none;border-radius:12px;}"
+            % _mix(M_CARD2, color, 0.16))
+        tile.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        tl = QHBoxLayout(tile)
+        tl.setContentsMargins(0, 0, 0, 0)
+        tl.addWidget(MobileIcon(PAGE_ICON_KIND.get(attr, "dot"), color, 22), 0,
+                     Qt.AlignmentFlag.AlignCenter)
+        cl.addWidget(tile, 0, Qt.AlignmentFlag.AlignTop)
 
         tb = QVBoxLayout()
         tb.setContentsMargins(0, 0, 0, 0)
         tb.setSpacing(4)
         t = QLabel(clean_title)
-        t.setStyleSheet("color:#F8FAFC;font-size:16px;font-weight:800;")
+        t.setStyleSheet("color:%s;font-size:16px;font-weight:800;" % M_TXT)
         t.setWordWrap(True)
         tb.addWidget(t)
         sub = QLabel(_clean_text(subtitle))
-        sub.setStyleSheet("color:#8FA1B8;font-size:12px;")
+        sub.setStyleSheet("color:%s;font-size:13px;" % M_TXT2)
         sub.setWordWrap(True)
         tb.addWidget(sub)
         cl.addLayout(tb, 1)
 
-        arrow = QLabel(">")
-        arrow.setStyleSheet("color:#334155;font-size:18px;font-weight:900;")
+        arrow = MobileIcon("chevron", M_TXT3, 18)
         cl.addWidget(arrow, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        for w in (t, sub):
+            try:
+                w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            except Exception:
+                pass
 
         card.setCursor(Qt.CursorShape.PointingHandCursor)
         _install_tap(card, lambda a=attr: self._safe_mobile_tab(a))
         return card
 
     def _make_section_head(self, name, color, count):
-        """模块小标题：色条 + 名称 + 功能数。"""
+        """模块小标题：彩色名称 + 功能数（去掉左侧色条，贴合参考图的干净版式）。"""
         w = QWidget()
         h = QHBoxLayout(w)
-        h.setContentsMargins(2, 12, 2, 2)
+        h.setContentsMargins(4, 14, 4, 2)
         h.setSpacing(8)
-        bar = QLabel()
-        bar.setFixedSize(4, 18)
-        bar.setStyleSheet(f"background:{color};border-radius:2px;")
         t = QLabel(_clean_text(name))
-        t.setStyleSheet(f"color:{color};font-size:17px;font-weight:900;")
+        t.setStyleSheet("color:%s;font-size:16px;font-weight:900;" % color)
         t.setWordWrap(True)
         c = QLabel(f"{count} 项")
-        c.setStyleSheet("color:#64748B;font-size:12px;font-weight:700;")
-        h.addWidget(bar, 0, Qt.AlignmentFlag.AlignVCenter)
+        c.setStyleSheet("color:%s;font-size:12px;font-weight:700;" % M_TXT3)
         h.addWidget(t, 1)
         h.addWidget(c, 0, Qt.AlignmentFlag.AlignVCenter)
         return w
 
     def _make_overview_card(self):
-        """首页顶部数据概览大卡。"""
+        """首页顶部数据概览大卡（参考图：蓝色图标标题 + 三个指标块）。"""
         card = QFrame()
         card.setObjectName("OverviewCard")
         card.setStyleSheet(
-            "QFrame#OverviewCard{background:#101826;border:1px solid #1E2A3A;"
-            "border-radius:16px;}")
+            "QFrame#OverviewCard{background:%s;border:1px solid %s;border-radius:%dpx;}"
+            % (M_CARD, M_LINE, M_RADIUS))
         v = QVBoxLayout(card)
-        v.setContentsMargins(16, 14, 16, 14)
+        v.setContentsMargins(16, 14, 16, 16)
         v.setSpacing(10)
 
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        head.addWidget(MobileIcon("chart", M_BLUE_T, 20), 0, Qt.AlignmentFlag.AlignVCenter)
         t = QLabel("六合量化分析系统")
-        t.setStyleSheet("color:#38BDF8;font-size:18px;font-weight:900;")
+        t.setStyleSheet("color:%s;font-size:18px;font-weight:900;" % M_BLUE_T)
         t.setWordWrap(True)
+        head.addWidget(t, 1)
+        v.addLayout(head)
         sub = QLabel("数据 · 分析 · 策略 · 回测 · 实战")
-        sub.setStyleSheet("color:#7C8CA3;font-size:12px;")
+        sub.setStyleSheet("color:%s;font-size:13px;" % M_TXT2)
         sub.setWordWrap(True)
-        v.addWidget(t)
         v.addWidget(sub)
 
         row = QHBoxLayout()
-        row.setSpacing(8)
+        row.setSpacing(10)
         self._overview_labels = {}
         for key, label in (("periods", "数据期数"), ("latest", "最新期号"),
                            ("pages", "功能页面")):
             box = QFrame()
             box.setObjectName("OverviewBox")
             box.setStyleSheet(
-                "QFrame#OverviewBox{background:#0B1018;border:1px solid #1B2636;"
-                "border-radius:12px;}")
+                "QFrame#OverviewBox{background:%s;border:1px solid %s;border-radius:12px;}"
+                % (M_CARD2, M_LINE))
             bv = QVBoxLayout(box)
-            bv.setContentsMargins(8, 9, 8, 9)
-            bv.setSpacing(3)
+            bv.setContentsMargins(8, 10, 8, 10)
+            bv.setSpacing(4)
             val = QLabel("—")
             val.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            val.setStyleSheet("color:#F8FAFC;font-size:17px;font-weight:900;")
+            val.setStyleSheet("color:%s;font-size:18px;font-weight:900;" % M_TXT)
             lab = QLabel(label)
             lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            lab.setStyleSheet("color:#7C8CA3;font-size:11px;")
+            lab.setStyleSheet("color:%s;font-size:12px;" % M_TXT2)
             bv.addWidget(val)
             bv.addWidget(lab)
             row.addWidget(box, 1)
@@ -17493,17 +17919,38 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
                 pass
 
     def _style_mobile_tab(self, btn, active=False):
-        """底部模块导航：等宽平铺、底部高亮指示条，无边框不拖动。"""
-        if active:
-            btn.setStyleSheet(
-                "QPushButton{background:#12213A;border:none;border-top:3px solid #38BDF8;"
-                "color:#38BDF8;font-size:12px;font-weight:900;padding:6px 2px;}"
-            )
-        else:
-            btn.setStyleSheet(
-                "QPushButton{background:transparent;border:none;border-top:3px solid transparent;"
-                "color:#7C8CA3;font-size:12px;font-weight:700;padding:6px 2px;}"
-            )
+        """底部导航：图标 + 文字；选中项为蓝色实心圆角块（参考图样式）。
+
+        注意：样式必须带 ID 选择器，无选择器的样式表会被 Qt 继承给按钮内的
+        图标 / 文字子控件，把它们染成一块色块。
+        """
+        try:
+            ic = getattr(btn, "_lq_icon", None)
+            lb = getattr(btn, "_lq_label", None)
+            if active:
+                btn.setStyleSheet(
+                    "QPushButton#mobile_tab{background:%s;border:none;border-radius:12px;"
+                    "padding:0;min-height:58px;}" % M_BLUE
+                )
+                if ic is not None:
+                    ic.set_color("#FFFFFF")
+                if lb is not None:
+                    lb.setStyleSheet(
+                        "QLabel#mobile_tab_label{color:#FFFFFF;font-size:11px;"
+                        "font-weight:800;background:transparent;}")
+            else:
+                btn.setStyleSheet(
+                    "QPushButton#mobile_tab{background:transparent;border:none;"
+                    "border-radius:12px;padding:0;min-height:58px;}"
+                )
+                if ic is not None:
+                    ic.set_color(M_TXT3)
+                if lb is not None:
+                    lb.setStyleSheet(
+                        "QLabel#mobile_tab_label{color:%s;font-size:11px;"
+                        "font-weight:700;background:transparent;}" % M_TXT3)
+        except Exception:
+            pass
 
     def _apply_mobile_table_policy(self, scope=None):
         """兼容旧调用：只同步卡片数据，不再整窗重排（整窗重排会破坏首页原生布局）。"""
@@ -18051,6 +18498,13 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
             elif hasattr(self, "lbl_page_title"):
                 self.lbl_page_title.setText("总览")
                 self.lbl_page_sub.setText("全部功能与核心指标")
+            # 首页与模块二级页自带标题（概览卡 / 模块卡），不再重复显示页面标题栏
+            bar = getattr(self, "_page_bar", None)
+            if bar is not None:
+                try:
+                    bar.setVisible(not (attr == "__home__" or attr.startswith("__cat_")))
+                except Exception:
+                    pass
             for key, btn in self._mobile_nav_buttons.items():
                 self._style_mobile_tab(btn, key == active_key)
             return
@@ -18096,76 +18550,102 @@ class UnifiedLottoApp(ModernLottoSystem, Lotto7x7ClusterSystem, QMainWindow):
         """
         if IS_MOBILE:
             extra += """
-            /* —— v8 纯平风格：单层卡片、无内嵌框、占满屏宽、字号统一 —— */
-            QWidget#MobileRoot, QWidget#UniHome, QWidget#ModulePage { background:#0B1018; }
-            QFrame#MobileTop { background:#0B1018;border-bottom:1px solid #172131; }
-            QLabel#MobileLogo {
-                background:#12243A;color:#38BDF8;border-radius:9px;
-                font-size:16px;font-weight:900;
-            }
-            QLabel#UniBrand { color:#38BDF8;font-size:17px;font-weight:900;letter-spacing:0px; }
-            QLabel#UniSubBrand { color:#64748B;font-size:11px;font-weight:600; }
+            /* —— v11 参考图风格：深墨蓝底 + 单层圆角描边卡 + 蓝/绿实心按钮 + 图标底栏 —— */
+            QMainWindow { background:%(bg)s; }
+            QWidget { font-size:14px; }
+            QWidget#MobileRoot, QWidget#UniHome, QWidget#ModulePage { background:%(bg)s; }
+            QFrame#MobileTop { background:%(bg)s;border:none; }
+            QLabel#UniBrand { color:%(blue_t)s;font-size:19px;font-weight:900;letter-spacing:0px; }
+            QLabel#UniSubBrand { color:%(txt2)s;font-size:12px;font-weight:500; }
             QLabel#UniLatestDraw {
-                background:#121A26;border:1px solid #1E2A3A;border-radius:10px;
-                color:#FBBF24;font-size:12px;padding:7px 10px;
+                background:%(card)s;border:1px solid %(line)s;border-radius:14px;
+                color:%(amber)s;font-size:12px;padding:10px 12px;
             }
-            QLabel#UniStatus { color:#10B981;font-size:11px;padding:0 2px; }
+            QLabel#UniStatus { color:%(green)s;font-size:12px;padding:0 2px; }
             QPushButton#mobile_sync {
-                background:#12945E;border:1px solid #34D399;border-radius:20px;
-                color:#FFFFFF;font-size:12px;font-weight:800;
+                background:%(green)s;border:none;border-radius:19px;
+                padding:0;min-height:38px;
             }
-            QLabel#MobileCtrlLabel { color:#94A3B8;font-size:12px; }
-            QComboBox#MobileSource { background:#121A26;border:1px solid #24324A;
-                border-radius:9px;color:#E2E8F0;font-size:12px;padding:3px 8px;min-height:34px; }
-            QLineEdit#UniOdds { min-height:34px;font-size:13px;padding:2px; }
-            QPushButton { min-height:34px;font-size:12px;padding:5px 10px; }
-            QFrame#MobilePageBar { background:#0B1018;border-bottom:1px solid #172131; }
-            QLabel#MobilePageTitle { color:#F8FAFC;font-size:17px;font-weight:900; }
-            QLabel#MobilePageSub { color:#7C8CA3;font-size:12px; }
-            QFrame#MobileBottomNav { background:#0B1018;border-top:1px solid #172131; }
+            QPushButton#mobile_sync:disabled { background:#17694A; }
+            QPushButton#mobile_menu {
+                background:transparent;border:none;border-radius:16px;
+                padding:0;min-height:32px;
+            }
+            QLabel#MobileCtrlLabel { color:%(txt2)s;font-size:14px; }
+            QLabel#MobilePlayBox {
+                background:%(card2)s;border:1px solid %(line2)s;border-radius:10px;
+                color:%(txt)s;font-size:14px;padding:8px 14px;min-height:40px;
+            }
+            QComboBox#MobileSource { background:%(card2)s;border:1px solid %(line2)s;
+                border-radius:10px;color:%(txt)s;font-size:14px;padding:6px 10px;min-height:40px; }
+            QLineEdit#UniOdds { min-height:40px;font-size:15px;padding:2px;
+                background:%(card2)s;border:1px solid #E8912D;border-radius:10px;
+                color:%(amber)s;font-weight:800; }
+            QFrame#MobilePageBar { background:%(bg)s;border:none; }
+            QLabel#MobilePageTitle { color:%(txt)s;font-size:18px;font-weight:900; }
+            QLabel#MobilePageSub { color:%(txt2)s;font-size:12px; }
+            QFrame#MobileBottomNav { background:#0C121D;border-top:1px solid #18212F; }
             QPushButton#mobile_tab {
-                background:transparent;border:none;border-top:2px solid transparent;
-                color:#7C8CA3;font-size:13px;font-weight:700;
+                background:transparent;border:none;border-radius:12px;
+                padding:0;min-height:58px;
             }
-            QPushButton#drawer_close { background:#121A26;border:1px solid #24324A;
-                border-radius:9px;color:#94A3B8;font-size:13px; }
+            QPushButton#drawer_close { background:%(card2)s;border:1px solid %(line2)s;
+                border-radius:10px;color:%(txt2)s;font-size:13px; }
+            QPushButton { min-height:38px;font-size:14px;padding:6px 12px;border-radius:12px;
+                background:%(blue)s;border:1px solid #4C8DFF;color:#FFFFFF;font-weight:700; }
+            QPushButton#btn_action, QPushButton#btn_green {
+                background:%(green)s;border:1px solid #2FBF82;color:#FFFFFF;
+            }
+            QPushButton#btn_secondary {
+                background:%(card2)s;border:1px solid %(line2)s;color:%(txt)s;
+            }
+            QPushButton#btn_danger { background:%(red)s;border:1px solid #F26B6F; }
+            QPushButton#btn_amber { background:#B4761A;border:1px solid %(amber)s; }
             QTableWidget::item { padding:6px 5px;font-size:12px; }
-            QHeaderView::section { padding:6px 4px;font-size:11px; }
-            QTabBar::tab { padding:8px 12px;font-size:12px;min-width:72px; }
+            QHeaderView::section { padding:6px 4px;font-size:11px;
+                background:%(card2)s;color:%(txt2)s; }
             QGroupBox { border:none;margin-top:12px;padding:4px 0;font-size:13px; }
-            QGroupBox::title { subcontrol-origin:margin;left:2px;padding:0 2px;color:#93C5FD;
+            QGroupBox::title { subcontrol-origin:margin;left:2px;padding:0 2px;color:%(blue_t)s;
                 font-size:14px;font-weight:800; }
-            QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox { min-height:34px;font-size:13px;
-                background:#121A26;color:#E2E8F0;border:1px solid #24324A;border-radius:9px; }
+            QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox { min-height:40px;font-size:14px;
+                background:%(card2)s;color:%(txt)s;border:1px solid %(line2)s;border-radius:10px; }
             QTextEdit, QPlainTextEdit, QListWidget, QTreeWidget { font-size:13px;
-                border:1px solid #1E2A3A;border-radius:10px;background:#121A26;color:#E2E8F0; }
-            QTableWidget { background:#121A26;color:#E2E8F0;border:1px solid #1E2A3A;
-                border-radius:10px; }
+                border:1px solid %(line)s;border-radius:12px;background:%(card)s;color:%(txt)s; }
+            QTableWidget { background:%(card)s;color:%(txt)s;border:1px solid %(line)s;
+                border-radius:12px; }
             QTabWidget::pane { border:none; }
-            QTabBar::tab { background:#121A26;color:#94A3B8;border:1px solid #24324A;
-                border-radius:9px;padding:6px 10px;margin:2px; }
-            QTabBar::tab:selected { background:#16304D;color:#E0F2FE;border-color:#38BDF8; }
-            QCheckBox, QRadioButton { color:#E2E8F0; }
-            QProgressBar { background:#121A26;border:1px solid #24324A;border-radius:6px;
-                color:#E2E8F0; }
+            QTabBar::tab { background:%(card2)s;color:%(txt2)s;border:1px solid %(line2)s;
+                border-radius:10px;padding:7px 12px;margin:2px; }
+            QTabBar::tab:selected { background:#1B2A44;color:#FFFFFF;border-color:%(blue)s; }
+            QCheckBox, QRadioButton { color:%(txt)s; }
+            QProgressBar { background:%(card2)s;border:1px solid %(line2)s;border-radius:6px;
+                color:%(txt)s; }
             QWidget#MobileCardTable { background:transparent; }
-            QFrame#MCard { background:#121A26;border:1px solid #1E2A3A;border-radius:14px; }
+            QFrame#MCard { background:%(card)s;border:1px solid %(line)s;
+                border-radius:%(radius)dpx; }
             QPushButton#card_more {
-                background:#121A26;border:1px dashed #2D4263;border-radius:12px;
-                color:#93C5FD;font-size:13px;padding:8px;
+                background:%(card)s;border:1px dashed %(line2)s;border-radius:12px;
+                color:%(blue_t)s;font-size:13px;padding:8px;
             }
             QLabel#ModuleHead { padding:2px 2px 4px 2px; }
             QScrollBar:horizontal { height:0px; }
-            QWidget#FlowHolder, QWidget#PillBar, QWidget#DialogHost { background:transparent; }
+            QWidget#FlowHolder, QWidget#DialogHost { background:transparent; }
+            QWidget#PillBar { background:%(card2)s;border:1px solid %(line2)s;
+                border-radius:20px; }
             QPushButton#pill {
-                background:#121A26;border:1px solid #24324A;border-radius:17px;
-                color:#94A3B8;font-size:13px;padding:6px 14px;min-height:34px;
+                background:transparent;border:1px solid transparent;border-radius:16px;
+                color:%(txt2)s;font-size:13px;padding:8px 14px;min-height:36px;
             }
             QPushButton#pill:checked {
-                background:#16304D;border:1px solid #38BDF8;color:#E0F2FE;font-weight:800;
+                background:#1B2536;border:1px solid #33415C;color:#FFFFFF;font-weight:800;
             }
-            QFrame#detail_field:hover { border:1px solid #38BDF8; }
-            """
+            QFrame#detail_field:hover { border:1px solid %(blue)s; }
+            """ % {
+                "bg": M_BG, "card": M_CARD, "card2": M_CARD2, "line": M_LINE,
+                "line2": M_LINE2, "txt": M_TXT, "txt2": M_TXT2, "txt3": M_TXT3,
+                "blue": M_BLUE, "blue_t": M_BLUE_T, "green": M_GREEN,
+                "amber": M_AMBER, "red": M_RED, "radius": M_RADIUS,
+            }
         self.setStyleSheet(self.styleSheet() + extra)
 
 
